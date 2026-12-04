@@ -39,6 +39,11 @@ e o brilho azul da **radiação Cherenkov**.
   O clique abre um menu com **Pausar/Retomar** (congela o quadro e a CPU vai a zero) e
   **Desligar animação**, que encerra o WebKit e libera também a memória.
 
+- **Botão "ATOMTERM" no painel do topo:** ao lado de "Aplicativos", abre o painel de pulso
+  (`atomterm pip`) num terminal. Também fica na lista de aplicativos. O `off` remove os dois atalhos
+  e devolve o layout do painel (se você reorganizar o painel com o tema ligado, o `off` desfaz isso).
+- **Janelas:** cantos recortados em todas as janelas e sem sombra nas janelas lado a lado
+  (`com.system76.CosmicComp/v1/appearance_settings`).
 - **Temas nas Configurações:** as três variantes aparecem em Configurações → Aparência → Tema escuro,
   ao lado de Dunes e Still Peaks (pacotes `com.system76.CosmicThemeBundle.atomterm-*`, removidos no `off`).
   Escolher uma ali troca só as cores da interface; para trocar tudo (terminal, ícones, VS Code...) use `atomterm switch`.

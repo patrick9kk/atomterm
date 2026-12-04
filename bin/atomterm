@@ -247,6 +247,39 @@ tray_stop() {
   icon_cache
 }
 
+# ---------- botão de texto "ATOMTERM" no painel do topo (abre o painel de pulso) ----------
+APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+PIP_APP="$APPS_DIR/atomterm-pip.desktop"
+PIP_BTN="$APPS_DIR/atomterm.PanelPip.desktop"   # o id do applet entra no plugins_wings (share/cosmic-shell.tsv)
+
+apply_panel_button() {
+  mkdir -p "$APPS_DIR"
+  cat > "$PIP_APP" <<DESK
+[Desktop Entry]
+Type=Application
+Name=ATOMTERM
+Comment=Painel de pulso ATOMTERM (STAT, SIS, RÁDIO, MAPA)
+Exec=cosmic-term -- python3 $ROOT/bin/atomterm-pip
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;
+DESK
+  cat > "$PIP_BTN" <<DESK
+[Desktop Entry]
+Type=Application
+Name=ATOMTERM
+Comment=Botão do painel que abre o painel de pulso ATOMTERM
+Exec=cosmic-panel-button atomterm-pip
+Icon=utilities-terminal
+Terminal=false
+NoDisplay=true
+X-CosmicApplet=true
+X-OverflowPriority=10
+DESK
+}
+
+remove_panel_button() { rm -f "$PIP_APP" "$PIP_BTN"; }
+
 # ---------- ícones e cursores (fase 3) ----------
 ICONS_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
 THEMES="$DATA/themes"
@@ -764,6 +797,7 @@ apply() {
   apply_vscode "$v"
   apply_chrome "$v"
   apply_firefox "$v"
+  apply_panel_button                             # antes do tema, que põe o botão no painel
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   python3 "$ROOT/bin/atomterm-bundle" install "$COSMIC" "$DATA/wallpapers" >/dev/null || info "Pacotes de tema para as Configurações: falha (ignorado)"
   bashrc_add
@@ -812,6 +846,7 @@ cmd_off() {
   python3 "$ROOT/bin/atomterm-bundle" remove "$COSMIC" || true   # pacotes ATOMTERM em Configurações → Aparência
   remove_icons_cursors
   rm -f "$DATA/nanorc"
+  remove_panel_button
   bashrc_remove
   rm -f "$STATE"
   info "Tema DESLIGADO · configurações originais restauradas."

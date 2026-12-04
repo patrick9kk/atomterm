@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""ATOMTERM · tema de boot (Plymouth).
+
+  atomterm-plymouth build <full|cherenkov|robco> <pasta-saida>   gera PNGs, .plymouth, .script e layout.json
+  atomterm-plymouth check <pasta>                                 confere o tema gerado
+
+Não precisa de root: só gera os arquivos. Quem instala em /usr/share/plymouth/themes é o chamador.
+As imagens vêm de wallpaper/plymouth.html, renderizado no Google Chrome headless.
+"""
+import base64, html, json, os, re, shutil, struct, subprocess, sys, tempfile, zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HTML = ROOT / 'wallpaper' / 'plymouth.html'
+TPL = ROOT / 'share' / 'plymouth'
+VARIANTS = ('full', 'cherenkov', 'robco')
+THEME_DIR = '/usr/share/plymouth/themes/atomterm'
+SCRIPT_SO = '/usr/lib/x86_64-linux-gnu/plymouth/script.so'
+MAX_TOTAL = 4 * 1024 * 1024
+PNG_SIG = b'\x89PNG\r\n\x1a\n'
+DESCR = {
+    'full': 'Reator NUCLEUS INDUSTRIES · terminal verde e interface azul Cherenkov',
+    'cherenkov': 'Reator NUCLEUS INDUSTRIES · brilho azul Cherenkov',
+    'robco': 'Reator NUCLEUS INDUSTRIES · fósforo verde',
+}
+
+
+def die(msg):
+    print(f'atomterm-plymouth: {msg}', file=sys.stderr)
+    sys.exit(1)
+
+
+def find_chrome():
+    for name in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'):
+        p = shutil.which(name)
+        if p:
+            return p
+    die('Google Chrome (ou Chromium) não encontrado; ele é usado em modo headless para gerar as imagens.')
+
+
+def png_size(data):
+    """Valida assinatura e o bloco IHDR; devolve (largura, altura)."""
+    if len(data) < 33 or data[:8] != PNG_SIG or data[12:16] != b'IHDR':
+        raise ValueError('não é um PNG válido')
+    w, h = struct.unpack('>II', data[16:24])
+    if zlib.crc32(data[12:29]) & 0xffffffff != struct.unpack('>I', data[29:33])[0]:
+        raise ValueError('CRC do IHDR inválido')
+    return w, h
+
+
+def png_chunk(kind, data):
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xffffffff)
+
+
+def indexed_png(spec):
+    """'idx:<w>x<h>:<paleta RGBA b64>:<índices b64>' -> PNG paletado (tipo 3) com tRNS."""
+    _, size, pal_b64, idx_b64 = spec.split(':')
+    w, h = (int(v) for v in size.split('x'))
+    pal, idx = base64.b64decode(pal_b64, validate=True), base64.b64decode(idx_b64, validate=True)
+    n = len(pal) // 4
+    if not 1 <= n <= 256 or len(pal) % 4 or len(idx) != w * h or max(idx) >= n:
+        raise ValueError('imagem indexada inconsistente')
+    rgb = b''.join(pal[i * 4:i * 4 + 3] for i in range(n))
+    alpha = bytes(pal[i * 4 + 3] for i in range(n)).rstrip(b'\xff')
+    raw = b''.join(b'\x00' + idx[y * w:(y + 1) * w] for y in range(h))
+    out = PNG_SIG + png_chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 3, 0, 0, 0)) + png_chunk(b'PLTE', rgb)
+    if alpha:
+        out += png_chunk(b'tRNS', alpha)
+    return out + png_chunk(b'IDAT', zlib.compress(raw, 9)) + png_chunk(b'IEND', b'')
+
+
+def hexrgb(h):
+    h = h.lstrip('#')
+    return tuple(int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+
+
+def render(variant, frames):
+    chrome = find_chrome()
+    prof = tempfile.mkdtemp(prefix='atomterm-plymouth-')
+    try:
+        url = f'file://{HTML}?v={variant}&n={frames}'
+        cmd = [chrome, '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+               f'--user-data-dir={prof}', '--window-size=800,600', '--virtual-time-budget=60000',
+               '--run-all-compositor-stages-before-draw', '--dump-dom', url]
+        r = subprocess.run(cmd, capture_output=True, timeout=300)
+    finally:
+        shutil.rmtree(prof, ignore_errors=True)
+    dom = r.stdout.decode('utf-8', 'replace')
+    if '<title>done</title>' not in dom:
+        die(f'o Chrome não terminou de gerar as imagens (código {r.returncode}).')
+    items = {}
+    for m in re.finditer(r'<pre id="([^"]+)">([^<]*)</pre>', dom):  # data URLs ou "idx:..." 
+        items[html.unescape(m.group(1))] = html.unescape(m.group(2))
+    if 'layout.json' not in items:
+        die('layout.json ausente na saída do Chrome.')
+    return items
+
+
+def build(variant, out):
+    if variant not in VARIANTS:
+        die(f'variante desconhecida: {variant} (use {", ".join(VARIANTS)})')
+    frames = int(os.environ.get('ATOMTERM_PLYMOUTH_FRAMES', '24'))
+    print(f'  … renderizando imagens ({variant}, {frames} quadros) no Chrome headless')
+    items = render(variant, frames)
+    layout = json.loads(items.pop('layout.json'))
+    out = Path(out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob('*.png'):
+        old.unlink()
+
+    expect = {'bg.png': (layout['bg']['w'], layout['bg']['h'])}
+    for i in range(layout['frames']):
+        expect[f'nucleus-{i:02d}.png'] = (layout['items']['nucleus']['w'], layout['items']['nucleus']['h'])
+    names = {'title': 'title.png', 'boot': 'boot.png', 'shutdown': 'shutdown.png', 'reboot': 'reboot.png',
+             'update': 'update.png', 'password': 'password.png', 'box': 'box.png', 'bullet': 'bullet.png',
+             'progress_frame': 'progress-frame.png', 'progress_fill': 'progress-fill.png', 'digits': 'digit-0.png',
+             'cursor': 'cursor.png'}
+    for key, fn in names.items():
+        it = layout['items'][key]
+        expect[fn] = (it['w'], it['h'])
+
+    total = 0
+    for name, url in sorted(items.items()):
+        if not re.fullmatch(r'[a-z0-9-]+\.png', name):
+            die(f'nome de imagem inesperado: {name!r}')
+        try:
+            if url.startswith('idx:'):
+                data = indexed_png(url)
+            elif url.startswith('data:image/png;base64,'):
+                data = base64.b64decode(url.split(',', 1)[1], validate=True)
+            else:
+                raise ValueError('não é um data URL PNG nem imagem indexada')
+            w, h = png_size(data)
+        except ValueError as e:
+            die(f'{name}: {e}')
+        if name in expect and expect[name] != (w, h):
+            die(f'{name}: dimensões {w}x{h}, esperado {expect[name][0]}x{expect[name][1]}')
+        (out / name).write_bytes(data)
+        total += len(data)
+    missing = [n for n in expect if not (out / n).exists()]
+    missing += [f'digit-{d}.png' for d in range(10) if not (out / f'digit-{d}.png').exists()]
+    if missing:
+        die('faltaram imagens: ' + ', '.join(missing))
+    if total > MAX_TOTAL:
+        die(f'imagens somam {total / 1048576:.2f} MB (limite 4 MB)')
+
+    (out / 'layout.json').write_text(json.dumps(layout, indent=1, ensure_ascii=False) + '\n')
+    # cópia em JS: a prévia aberta por file:// não pode usar fetch()
+    (out / 'layout.js').write_text('window.ATOMTERM_LAYOUT = ' + json.dumps(layout, ensure_ascii=False) + ';\n')
+
+    c = layout['colors']
+    subs = {
+        'VARIANT': variant, 'DESCRIPTION': DESCR[variant], 'THEME_DIR': THEME_DIR,
+        'FRAMES': str(layout['frames']), 'FRAME_TICKS': str(layout.get('frame_ticks', 2)),
+        'REF_W': str(layout['ref']['w']), 'REF_H': str(layout['ref']['h']),
+        'BG_W': str(layout['bg']['w']), 'BG_H': str(layout['bg']['h']),
+        'FONT': layout.get('font', 'Ubuntu Mono'),
+    }
+    for key in ('text', 'ui', 'bg', 'accent'):
+        r, g, b = hexrgb(c[key])
+        subs[f'{key.upper()}_R'], subs[f'{key.upper()}_G'], subs[f'{key.upper()}_B'] = (f'{r:.4f}', f'{g:.4f}', f'{b:.4f}')
+    it = layout['items']
+    for key in ('title', 'nucleus', 'boot', 'shutdown', 'reboot', 'update', 'progress_frame', 'progress_fill',
+                'digits', 'password', 'box', 'bullet'):
+        for f in ('x', 'y', 'w', 'h'):
+            subs[f'{key.upper()}_{f.upper()}'] = str(it[key][f])
+    subs['CURSOR_Y'], subs['CURSOR_W'], subs['CURSOR_H'], subs['CURSOR_GAP'] = (
+        str(it['cursor']['y']), str(it['cursor']['w']), str(it['cursor']['h']), str(it['cursor']['gap']))
+    subs['FILL_STEP'], subs['FILL_PAD'], subs['FILL_INNER'] = (
+        str(it['progress_fill']['step']), str(it['progress_fill']['pad']), str(it['progress_fill']['inner']))
+    subs['DIGIT_STEP'] = str(it['digits']['step'])
+    subs['BULLET_STEP'], subs['BULLET_MAX'] = str(it['bullet']['step']), str(it['bullet']['max'])
+    subs['PROMPT_CY'], subs['MESSAGE_CY'] = str(it['prompt']['cy']), str(it['message']['cy'])
+    subs['CONTENT_HW'], subs['CONTENT_HH'] = str(layout['content']['hw']), str(layout['content']['hh'])
+
+    bad = [k for k, v in subs.items() if k not in ('VARIANT', 'DESCRIPTION', 'THEME_DIR', 'FONT')
+           and not re.fullmatch(r'-?\d+(\.\d+)?', v)]
+    if bad:
+        die('layout.json com valores não numéricos: ' + ', '.join(sorted(bad)))
+    for src, dst in (('atomterm.plymouth.in', 'atomterm.plymouth'), ('atomterm.script.in', 'atomterm.script')):
+        text = (TPL / src).read_text()
+        text = re.sub(r'@([A-Z0-9_]+)@', lambda m: subs[m.group(1)] if m.group(1) in subs else die(f'{src}: marcador sem valor @{m.group(1)}@'), text)
+        (out / dst).write_text(text)
+
+    n = len(list(out.glob('*.png')))
+    print(f'  ✓ {out}  ({n} PNGs, {total / 1048576:.2f} MB)')
+    return check(out)
+
+
+# ---------------------------------------------------------------- verificação
+
+# API do script do Plymouth 24 (nativa em script.so + bibliotecas .script embutidas nele)
+API = {
+    'Window': {'GetWidth', 'GetHeight', 'GetX', 'GetY', 'GetBitsPerPixel', 'SetBackgroundTopColor', 'SetBackgroundBottomColor'},
+    'Image': {'Text', 'Adopt'},
+    'Plymouth': {'SetRefreshFunction', 'SetRefreshRate', 'SetBootProgressFunction', 'SetRootMountedFunction',
+                 'SetKeyboardInputFunction', 'SetUpdateStatusFunction', 'SetDisplayHotplugFunction',
+                 'SetDisplayNormalFunction', 'SetDisplayPasswordFunction', 'SetDisplayQuestionFunction',
+                 'SetDisplayPromptFunction', 'SetValidateInputFunction', 'SetDisplayMessageFunction',
+                 'SetHideMessageFunction', 'SetQuitFunction', 'SetSystemUpdateFunction', 'SetMessageFunction',
+                 'GetMode'},
+    'Math': {'Abs', 'Min', 'Max', 'Clamp', 'Pi', 'Cos', 'Sin', 'Tan', 'ATan2', 'Sqrt', 'Int', 'Random'},
+    'String': set(),
+    'Sprite': set(),
+}
+# métodos de objetos (imagem, sprite, string)
+METHODS = {'GetWidth', 'GetHeight', 'Rotate', 'Crop', 'Scale', 'Tile',
+           'SetImage', 'GetImage', 'SetX', 'SetY', 'SetZ', 'GetX', 'GetY', 'GetZ', 'SetPosition', 'SetOpacity', 'GetOpacity',
+           'CharAt', 'SubString', 'Length'}
+KEYWORDS = {'if', 'else', 'while', 'for', 'fun', 'return', 'break', 'continue', 'global', 'local', 'this', 'NULL'}
+
+
+def strip_code(src):
+    """Remove comentários e conteúdo de strings (mantém as aspas), para contar delimitadores."""
+    out, i, n, strings = [], 0, len(src), []
+    while i < n:
+        ch = src[i]
+        if ch == '#' or src.startswith('//', i):
+            j = src.find('\n', i)
+            i = n if j < 0 else j
+        elif src.startswith('/*', i):
+            j = src.find('*/', i + 2)
+            if j < 0:
+                raise ValueError('comentário /* sem fechamento')
+            out.append(' ' * (src.count('\n', i, j + 2) and 1)); i = j + 2
+        elif ch == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == '\\' else 1
+            if j >= n:
+                raise ValueError('string sem aspas de fechamento')
+            strings.append(src[i + 1:j]); out.append('""'); i = j + 1
+        else:
+            out.append(ch); i += 1
+    return ''.join(out), strings
+
+
+def check(folder):
+    folder = Path(folder).expanduser()
+    errs, warns = [], []
+    script, ply = folder / 'atomterm.script', folder / 'atomterm.plymouth'
+    for f in (script, ply):
+        if not f.is_file():
+            errs.append(f'arquivo ausente: {f.name}')
+    if errs:
+        return report(folder, errs, warns)
+
+    # .plymouth
+    cfg = ply.read_text()
+    for need in ('[Plymouth Theme]', 'ModuleName=script', '[script]', f'ImageDir={THEME_DIR}',
+                 f'ScriptFile={THEME_DIR}/atomterm.script'):
+        if need not in cfg:
+            errs.append(f'atomterm.plymouth: falta "{need}"')
+
+    src = script.read_text()
+    left = re.findall(r'@[A-Z0-9_]+@', src + cfg)
+    if left:
+        errs.append('marcadores não substituídos: ' + ', '.join(sorted(set(left))))
+    try:
+        code, strings = strip_code(src)
+    except ValueError as e:
+        return report(folder, [f'atomterm.script: {e}'], warns)
+
+    # delimitadores balanceados e na ordem certa
+    pairs, stack = {')': '(', ']': '[', '}': '{'}, []
+    for ln, line in enumerate(code.split('\n'), 1):
+        for ch in line:
+            if ch in '([{':
+                stack.append((ch, ln))
+            elif ch in ')]}':
+                if not stack or stack[-1][0] != pairs[ch]:
+                    errs.append(f'atomterm.script:{ln}: "{ch}" sem par'); stack = []; break
+                stack.pop()
+    for ch, ln in stack:
+        errs.append(f'atomterm.script:{ln}: "{ch}" não fechado')
+
+    # imagens referenciadas
+    frames = re.search(r'NFRAMES\s*=\s*(\d+)\s*;', code)
+    refs = {s for s in strings if re.fullmatch(r'[a-z0-9-]+\.png', s)}
+    if 'nucleus-' in strings or 'nucleus-0' in strings:
+        if not frames:
+            errs.append('o script monta nomes nucleus-NN.png mas não define NFRAMES')
+        else:
+            refs |= {f'nucleus-{i:02d}.png' for i in range(int(frames.group(1)))}
+    if 'digit-' in strings:
+        refs |= {f'digit-{d}.png' for d in range(10)}
+    for r in sorted(refs):
+        if not (folder / r).is_file():
+            errs.append(f'imagem referenciada não existe: {r}')
+        else:
+            try:
+                png_size((folder / r).read_bytes()[:64])
+            except ValueError as e:
+                errs.append(f'{r}: {e}')
+    unused = sorted(p.name for p in folder.glob('*.png') if p.name not in refs)
+    if unused:
+        warns.append('PNGs não usados pelo script: ' + ', '.join(unused))
+
+    # funções da API
+    for ns, name in re.findall(r'\b(Window|Image|Sprite|Plymouth|Math|String)\.(\w+)', code):
+        if name not in API[ns]:
+            errs.append(f'função fora da API do script: {ns}.{name}')
+    for name in set(re.findall(r'\.\s*([A-Z]\w*)\s*\(', code)):
+        known = METHODS | set().union(*API.values())
+        if name not in known:
+            errs.append(f'método desconhecido: .{name}()')
+    for name in set(re.findall(r'(?<![.\w])([A-Za-z_]\w*)\s*\(', code)):
+        if name in KEYWORDS or name in ('Image', 'Sprite', 'String'):
+            continue
+        if not re.search(r'\bfun\s+' + re.escape(name) + r'\s*\(', code) and not re.search(r'\b' + re.escape(name) + r'\s*=\s*fun\b', code):
+            errs.append(f'chamada a função não definida: {name}()')
+
+    # confere cada nome usado contra o módulo instalado (como `strings script.so`): nomes nativos
+    # aparecem como strings C ("GetWidth", "_Crop"); os da biblioteca embutida, no texto dela
+    # ("Math.Clamp = fun", "MathCos = Math.Cos")
+    if os.path.exists(SCRIPT_SO):
+        so = Path(SCRIPT_SO).read_bytes()
+        used = {n for _, n in re.findall(r'\b(Window|Image|Plymouth|Math)\.(\w+)', code)} | \
+               set(re.findall(r'\.\s*([A-Z]\w*)\s*\(', code))
+        for name in sorted(used):
+            nb = name.encode()
+            if not re.search(rb'(?:\x00_?|Math|\.)' + nb + rb'(?:\x00| =|;|\b)', so):
+                errs.append(f'{name} não aparece em {SCRIPT_SO}')
+    else:
+        warns.append(f'{SCRIPT_SO} não encontrado; comparação com o módulo pulada')
+
+    total = sum(p.stat().st_size for p in folder.glob('*.png'))
+    if total > MAX_TOTAL:
+        errs.append(f'PNGs somam {total / 1048576:.2f} MB (limite 4 MB)')
+    return report(folder, errs, warns, total)
+
+
+def report(folder, errs, warns, total=None):
+    for w in warns:
+        print(f'  ! {w}')
+    for e in errs:
+        print(f'  ✗ {e}')
+    if not errs:
+        extra = f', {total / 1048576:.2f} MB de PNG' if total is not None else ''
+        print(f'  ✓ check ok: {folder}{extra}')
+    return 0 if not errs else 1
+
+
+def main(argv):
+    if len(argv) >= 3 and argv[0] == 'build':
+        return build(argv[1], argv[2])
+    if len(argv) >= 2 and argv[0] == 'check':
+        return check(argv[1])
+    print(__doc__.strip())
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

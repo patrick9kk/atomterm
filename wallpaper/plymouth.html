@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<!-- ATOMTERM · imagens da tela de boot (Plymouth).
+     Abre no Chrome headless (bin/atomterm-plymouth build) e devolve cada PNG como data URL num
+     <pre id="nome.png">, mais o <pre id="layout.json">. Quando termina, document.title = 'done'.
+     Parâmetros: ?v=full|cherenkov|robco  &n=24 (quadros)  &size=640 (lado do quadro do núcleo)
+                 &fs=11 (altura do caractere do núcleo)  &bgw=2560&bgh=1600 (fundo)
+     O desenho do núcleo e da malha vem de nucleus.html (copiado e adaptado para quadros em laço). -->
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>ATOMTERM · plymouth</title>
+<style>html,body{margin:0;background:#000;color:#888;font:12px monospace}pre{white-space:pre-wrap;word-break:break-all}</style>
+</head><body>
+<script>
+const q = new URLSearchParams(location.search);
+const VN = ['full', 'cherenkov', 'robco'].includes(q.get('v')) ? q.get('v') : 'full';
+const N = Math.max(4, Math.min(64, +q.get('n') || 24));      // quadros do laço
+const F = +q.get('size') || 900;                              // lado do quadro do núcleo (px de referência)
+const FS = +q.get('fs') || 13;                                // altura do caractere do núcleo
+const REF_W = 2560, REF_H = 1600;                             // tela de referência (o script escala)
+const BGW = +q.get('bgw') || REF_W, BGH = +q.get('bgh') || REF_H;
+const MONO = "'Ubuntu Mono','Fira Mono','DejaVu Sans Mono',monospace";
+const NUCFONT = "'Fira Mono','DejaVu Sans Mono',monospace";
+
+/* ---------- cores da interface por variante ---------- */
+const UI = {
+  full:      { text: '#3DFF7A', ui: '#2E9BFF', bg: '#020A10', accent: '#FFB000', title: '#8FD0FF', grid: '46,155,255' },
+  cherenkov: { text: '#7FD4FF', ui: '#2E9BFF', bg: '#020814', accent: '#BFF4FF', title: '#BFF4FF', grid: '46,155,255' },
+  robco:     { text: '#33FF66', ui: '#33CC66', bg: '#020A04', accent: '#B6FFC8', title: '#B6FFC8', grid: '51,204,102' },
+}[VN];
+
+/* ---------- paletas do núcleo (iguais às do nucleus.html) ---------- */
+const PAL = {
+  full: {
+    proton:  [[10, 40, 90], [46, 155, 255], [191, 244, 255], [255, 255, 255]],
+    neutron: [[8, 50, 25], [31, 158, 82], [61, 255, 122], [210, 255, 225]],
+    hot:     [[60, 25, 0], [255, 120, 20], [255, 190, 60], [255, 245, 210]],
+    orbits:  [[46, 155, 255], [255, 176, 0], [190, 130, 255]],
+    electron: [255, 255, 255],
+    halo:    [[20, 40, 90], [90, 60, 200], [46, 155, 255], [60, 230, 210], [220, 255, 240]],
+    noise:   [[31, 158, 82], [46, 155, 255], [255, 176, 0], [190, 130, 255], [255, 90, 140]],
+  },
+  cherenkov: {
+    proton:  [[10, 35, 80], [46, 155, 255], [191, 244, 255], [255, 255, 255]],
+    neutron: [[8, 30, 60], [40, 110, 200], [111, 211, 255], [220, 245, 255]],
+    hot:     [[30, 20, 80], [130, 100, 255], [190, 170, 255], [240, 235, 255]],
+    orbits:  [[111, 211, 255], [80, 120, 255], [150, 230, 255]],
+    electron: [230, 248, 255],
+    halo:    [[16, 30, 94], [60, 80, 220], [46, 155, 255], [120, 220, 255], [230, 248, 255]],
+    noise:   [[58, 134, 212], [100, 120, 255], [120, 220, 255]],
+  },
+  robco: {
+    proton:  [[10, 50, 20], [51, 255, 102], [182, 255, 200], [240, 255, 245]],
+    neutron: [[6, 35, 14], [26, 156, 64], [90, 220, 120], [182, 255, 200]],
+    hot:     [[50, 50, 0], [200, 230, 40], [240, 255, 120], [250, 255, 220]],
+    orbits:  [[51, 255, 102], [180, 255, 60], [80, 255, 200]],
+    electron: [230, 255, 235],
+    halo:    [[13, 60, 32], [30, 140, 60], [51, 255, 102], [180, 255, 120], [230, 255, 235]],
+    noise:   [[26, 156, 64], [120, 200, 40], [40, 200, 140]],
+  },
+}[VN];
+const RAMP = ' .·:;-~=+*ox%#&@';
+const GLYPHS = '01ΣΔΨΩλμπ∴∵≡±×÷√∞≈☢⚛';
+const TRAIL = '@●•∙·';
+
+/* ---------- geometria do quadro do núcleo ---------- */
+const CH = FS, CW = Math.round(CH * 0.6);
+const COLS = Math.ceil(F / CW), ROWS = Math.ceil(F / CH);
+const S0 = F / 2 / 4.5;                       // escala do núcleo: as órbitas (raio 4.3) cabem no quadro
+const GLOW = q.has('glow') ? +q.get('glow') : 0.85;      // intensidade do brilho dos quadros
+const PALN = +q.get('pal') || 128;                        // cores da paleta dos quadros (menos = PNG menor)
+
+/* ---------- layout em coordenadas da tela de referência (2560x1600) ---------- */
+const CX = REF_W / 2;
+const NUC_CY = 690;                           // centro do núcleo
+const L = {
+  title:   { cy: 170 },
+  nucleus: { cy: NUC_CY },
+  status:  { cy: 1165 },
+  bar:     { cy: 1250, w: 880, h: 40, pad: 7 },
+  pass:    { cy: 1260 },
+  prompt:  { cy: 1185 },
+  message: { cy: 1410 },
+};
+
+const out = {};                               // nome -> canvas
+const layout = { variant: VN, ref: { w: REF_W, h: REF_H }, frames: N, frame_ticks: 4,   // 50 Hz ÷ 4 = 12,5 quadros/s: uma volta a cada ~2 s (mesmo ritmo do wallpaper)
+  colors: { text: UI.text, ui: UI.ui, bg: UI.bg, accent: UI.accent, title: UI.title }, items: {} };
+const place = (name, c, cx, cy, extra) => {
+  layout.items[name] = Object.assign({ x: Math.round(cx - c.width / 2), y: Math.round(cy - c.height / 2), w: c.width, h: c.height }, extra || {});
+};
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+const mix = (hex, to, k) => { const a = parseInt(hex.slice(1), 16), b = parseInt(to.slice(1), 16);
+  const ch = s => Math.round(((a >> s) & 255) * (1 - k) + ((b >> s) & 255) * k);
+  return '#' + [16, 8, 0].map(s => ch(s).toString(16).padStart(2, '0')).join(''); };
+
+/* ---------- texto de terminal com brilho de fósforo ---------- */
+function glowText(str, px, color, opt = {}) {
+  const glow = opt.glow ?? Math.round(px * 0.35), pad = glow * 2 + 4, sp = opt.spacing ?? 0;
+  const m = mk(10, 10).getContext('2d'); m.font = `${opt.weight || 'bold'} ${px}px ${MONO}`;
+  m.letterSpacing = sp + 'px';
+  const tw = opt.cellW ? opt.cellW : Math.ceil(m.measureText(str).width);
+  const c = mk(tw + pad * 2, Math.ceil(px * 1.25) + pad * 2), g = c.getContext('2d');
+  g.font = m.font; g.letterSpacing = sp + 'px'; g.textBaseline = 'middle'; g.textAlign = opt.cellW ? 'center' : 'left';
+  const x = opt.cellW ? c.width / 2 : pad, y = c.height / 2 + px * 0.04;
+  g.shadowColor = rgba(color, .9); g.shadowBlur = glow; g.fillStyle = color;
+  g.fillText(str, x, y); g.shadowBlur = glow * 0.4; g.fillText(str, x, y);
+  g.shadowBlur = 0; g.fillStyle = mix(color, '#ffffff', 0.35); g.fillText(str, x, y);   // miolo mais claro
+  if (opt.scan) for (let yy = 0; yy < c.height; yy += 3) { g.clearRect(0, yy, c.width, 1); }   // linhas de varredura
+  return c;
+}
+
+/* ---------- moldura retangular de terminal com cantos marcados ---------- */
+function frameBox(w, h, color, opt = {}) {
+  const glow = opt.glow ?? 8, pad = glow + 2;
+  const c = mk(w + pad * 2, h + pad * 2), g = c.getContext('2d');
+  g.translate(pad, pad);
+  g.shadowColor = rgba(color, .8); g.shadowBlur = glow;
+  g.strokeStyle = rgba(color, .55); g.lineWidth = 2; g.strokeRect(1, 1, w - 2, h - 2);
+  g.strokeStyle = color; g.lineWidth = 3; const k = Math.min(18, h / 2);
+  [[0, 0, 1, 1], [w, 0, -1, 1], [0, h, 1, -1], [w, h, -1, -1]].forEach(([x, y, sx, sy]) => {
+    g.beginPath(); g.moveTo(x + 1.5 * sx + k * sx, y + 1.5 * sy); g.lineTo(x + 1.5 * sx, y + 1.5 * sy); g.lineTo(x + 1.5 * sx, y + 1.5 * sy + k * sy); g.stroke();
+  });
+  if (opt.inner) { g.shadowBlur = 0; g.fillStyle = rgba(color, opt.inner); g.fillRect(3, 3, w - 6, h - 6); }
+  return { c, pad };
+}
+
+/* ---------- fundo: malha de prancha de engenharia (do nucleus.html), sem o núcleo ---------- */
+function buildBackground() {
+  const W = BGW, H = BGH, k = W / REF_W;
+  const c = mk(W, H), g = c.getContext('2d'), B = UI.grid;
+  g.fillStyle = UI.bg; g.fillRect(0, 0, W, H);
+  const cx = W / 2, cy = NUC_CY * k, S = S0 * k * 0.75, u = H / 1600;
+  // brilho Cherenkov difuso atrás do núcleo
+  const rg = g.createRadialGradient(cx, cy, 0, cx, cy, S * 7);
+  rg.addColorStop(0, `rgba(${B},.16)`); rg.addColorStop(.45, `rgba(${B},.05)`); rg.addColorStop(1, `rgba(${B},0)`);
+  g.fillStyle = rg; g.fillRect(0, 0, W, H);
+  const minor = Math.round(H / 64), major = minor * 5;
+  const line = (x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  for (const [step, a, w] of [[minor, .06, 1], [major, .15, 1.4]]) {
+    g.strokeStyle = `rgba(${B},${a})`; g.lineWidth = w * u;
+    for (let x = cx % step; x < W; x += step) line(x, 0, x, H);
+    for (let y = cy % step; y < H; y += step) line(0, y, W, y);
+  }
+  g.strokeStyle = `rgba(${B},.32)`; g.lineWidth = 1.5 * u; g.setLineDash([40 * u, 10 * u, 6 * u, 10 * u]);
+  line(0, cy, W, cy); line(cx, 0, cx, H);
+  g.setLineDash([14 * u, 10 * u]);
+  [2.1, 3.25, 4.4].forEach(r => { g.beginPath(); g.arc(cx, cy, S0 * k * r, 0, Math.PI * 2); g.stroke(); });
+  g.setLineDash([]);
+  const font = (px) => `${px * u}px 'Fira Mono','DejaVu Sans Mono',monospace`;
+  g.fillStyle = `rgba(${B},.6)`; g.strokeStyle = `rgba(${B},.5)`; g.lineWidth = 1.5 * u; g.font = font(22);
+  const arrow = (x, y, a) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - Math.cos(a - .3) * 18 * u, y - Math.sin(a - .3) * 18 * u); g.lineTo(x - Math.cos(a + .3) * 18 * u, y - Math.sin(a + .3) * 18 * u); g.fill(); };
+  // cota de raio (para fora do quadro do núcleo, à direita)
+  const ang = -Math.PI / 5, R0 = S0 * k * 4.4, R1 = S0 * k * 6.2;
+  const sx = cx + Math.cos(ang) * R0, sy = cy + Math.sin(ang) * R0, ex = cx + Math.cos(ang) * R1, ey = cy + Math.sin(ang) * R1;
+  line(sx, sy, ex, ey); arrow(sx, sy, ang + Math.PI);
+  line(ex, ey, ex + 210 * u, ey); g.fillText('R 4.40 fm', ex + 16 * u, ey - 12 * u);
+  // cota à esquerda
+  const a2 = Math.PI + Math.PI / 6, lx = cx + Math.cos(a2) * R0, ly = cy + Math.sin(a2) * R0, mx = cx + Math.cos(a2) * R1, my = cy + Math.sin(a2) * R1;
+  line(lx, ly, mx, my); arrow(lx, ly, a2 + Math.PI); line(mx, my, mx - 260 * u, my);
+  g.textAlign = 'right'; g.fillText('CAMADA K · 3 ÓRB.', mx - 12 * u, my - 12 * u); g.textAlign = 'left';
+  // marcas de canto (a 100 px do topo/base: continuam visíveis quando uma tela 16:9 corta o fundo 16:10)
+  g.strokeStyle = `rgba(${B},.5)`; g.lineWidth = 2 * u; const m = 40 * u, mv = 100 * u, kk = 60 * u;
+  [[m, mv, 1, 1], [W - m, mv, -1, 1], [m, H - mv, 1, -1], [W - m, H - mv, -1, -1]].forEach(([x, y, sx, sy]) => { line(x, y, x + kk * sx, y); line(x, y, x, y + kk * sy); });
+  // réguas graduadas (superior e esquerda)
+  g.strokeStyle = `rgba(${B},.3)`; g.lineWidth = 1 * u;
+  for (let x = cx % minor; x < W; x += minor) line(x, 0, x, ((Math.round((x - cx) / minor) % 5) ? 10 : 22) * u);
+  for (let y = cy % minor; y < H; y += minor) line(0, y, ((Math.round((y - cy) / minor) % 5) ? 10 : 22) * u, y);
+  // carimbo no canto inferior direito
+  const bw = 620 * u, bh = 150 * u, bx = W - bw - 100 * u, by = H - bh - 120 * u;
+  g.fillStyle = UI.bg; g.fillRect(bx, by, bw, bh);
+  g.strokeStyle = `rgba(${B},.55)`; g.lineWidth = 2 * u; g.strokeRect(bx, by, bw, bh);
+  g.lineWidth = 1 * u; line(bx, by + 50 * u, bx + bw, by + 50 * u); line(bx, by + 100 * u, bx + bw, by + 100 * u); line(bx + 380 * u, by + 50 * u, bx + 380 * u, by + bh);
+  g.fillStyle = `rgba(${B},.75)`; g.font = font(26); g.fillText('NUCLEUS INDUSTRIES', bx + 18 * u, by + 33 * u);
+  g.font = font(18); g.fillStyle = `rgba(${B},.6)`;
+  g.fillText('PARTIDA DO REATOR · SEQ. 0', bx + 18 * u, by + 82 * u);
+  g.fillText('DES. Nº AT-002', bx + 398 * u, by + 82 * u);
+  g.fillText('TERMLINK · CONSOLE 01', bx + 18 * u, by + 132 * u);
+  g.fillText('FOLHA 1/1 · REV. A', bx + 398 * u, by + 132 * u);
+  // bloco de anotações no canto inferior esquerdo
+  g.font = font(18); g.fillStyle = `rgba(${B},.45)`;
+  ['NÚCLEONS ........ 57', 'MODERADOR ....... H2O', 'BARRAS ........ 12/12', 'BLINDAGEM ....... OK'].forEach((s, i) => g.fillText(s, 100 * u, H - 240 * u + i * 30 * u));
+  // símbolos esparsos e apagados (o ruído do wallpaper, congelado)
+  g.font = `${Math.round(H / 115)}px ${NUCFONT}`; g.textBaseline = 'top';
+  const ch = Math.round(H / 115), cw = Math.round(ch * 0.6);
+  for (let r = 0; r * ch < H; r++) for (let cc = 0; cc * cw < W; cc++) {
+    const h = hash(cc, r, 7);
+    if (h > 0.9965) {
+      const n = PAL.noise[Math.floor(hash(cc, r, 99) * PAL.noise.length)], a = 0.18 + (h - .9965) * 120;
+      g.fillStyle = `rgba(${n[0]},${n[1]},${n[2]},${Math.min(.45, a)})`;
+      g.fillText(GLYPHS[Math.floor(hash(r, cc, 3) * GLYPHS.length)], cc * cw, r * ch);
+    }
+  }
+  // vinheta: escurece as bordas como um tubo de CRT
+  const vg = g.createRadialGradient(cx, H / 2, Math.min(W, H) * 0.35, cx, H / 2, Math.hypot(W, H) * 0.6);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.55)');
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  return c;
+}
+
+/* ---------- núcleo (do nucleus.html), com tempo em fase 0..1 para fechar o laço ---------- */
+const hash = (x, y, s) => { let h = x * 374761393 + y * 668265263 + s * 2147483647; h = (h ^ (h >> 13)) * 1274126177; return ((h ^ (h >> 16)) >>> 0) / 4294967295; };
+const lerp3 = (stops, t) => {
+  t = Math.max(0, Math.min(.9999, t)) * (stops.length - 1);
+  const i = Math.floor(t), f = t - i, a = stops[i], b = stops[i + 1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+};
+const LV = (() => { const v = [-.55, -.6, .58], m = Math.hypot(...v); return v.map(a => a / m); })();
+const nucleons = [];
+function shell(n, r, offset) {
+  const ga = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i + .5) / n * 2, rr = Math.sqrt(1 - y * y), th = i * ga + offset;
+    nucleons.push({ x: Math.cos(th) * rr * r, y: y * r, z: Math.sin(th) * rr * r, p: (nucleons.length % 2) === 0, e: (nucleons.length % 7) === 3 });
+  }
+}
+nucleons.push({ x: 0, y: 0, z: 0, p: true });
+shell(8, .5, 0); shell(18, .95, .7); shell(30, 1.38, 1.3);
+const ORBITS = [                               // revs: voltas inteiras por laço (fecha a animação)
+  { rx: 4.3, ry: 2.1, tilt: 0.0,  revs: 2 },
+  { rx: 4.3, ry: 2.1, tilt: 1.05, revs: 1 },
+  { rx: 4.3, ry: 2.1, tilt: 2.1,  revs: 3 },
+];
+
+let masks;
+function buildMasks() {
+  const c = mk(CW, CH), x = c.getContext('2d', { willReadFrequently: true });
+  x.font = `${CH}px ${NUCFONT}`; x.textBaseline = 'top'; x.fillStyle = '#fff';
+  const codes = [];
+  for (let i = 1; i < RAMP.length; i++) codes.push([i, RAMP[i]]);
+  for (let i = 0; i < 4; i++) codes.push([50 + i, '-\\|/'[i]]);
+  for (let i = 0; i < TRAIL.length; i++) codes.push([200 + i, TRAIL[i]]);
+  masks = new Array(256);
+  for (const [k, ch] of codes) {
+    x.clearRect(0, 0, CW, CH); x.fillText(ch, 0, 0);
+    const d = x.getImageData(0, 0, CW, CH).data, m = new Uint8Array(CW * CH);
+    for (let p = 0; p < m.length; p++) m[p] = d[p * 4 + 3];
+    masks[k] = m;
+  }
+}
+
+function nucleusFrame(ph) {                     // ph: fase 0..1 (0 e 1 são o mesmo quadro)
+  const TAU = Math.PI * 2, n = COLS * ROWS;
+  const zb = new Float32Array(n).fill(-1e9), chars = new Uint8Array(n), alpha = new Float32Array(n);
+  const colr = new Uint8Array(n), colg = new Uint8Array(n), colb = new Uint8Array(n);
+  const put = (i, z, ch, c, a = 1) => { if (z < zb[i]) return; zb[i] = z; chars[i] = ch; colr[i] = c[0]; colg[i] = c[1]; colb[i] = c[2]; alpha[i] = a; };
+  const cx = F / 2, cy = F / 2;
+  const S = S0 * (1 + Math.sin(ph * TAU * 2) * 0.02);
+  const ay = ph * TAU, ax = 0.35 + Math.sin(ph * TAU) * 0.25;
+  const cya = Math.cos(ay), sya = Math.sin(ay), cxa = Math.cos(ax), sxa = Math.sin(ax);
+  const rot = (x, y, z) => { const x1 = x * cya + z * sya, z1 = -x * sya + z * cya; return [x1, y * cxa - z1 * sxa, y * sxa + z1 * cxa]; };
+
+  /* 1. halo Cherenkov (some suave antes da borda do quadro, que é transparente) */
+  const seed = Math.round(ph * N) * 7 + 1;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const px = (c + .5) * CW - cx, py = (r + .5) * CH - cy, rr = Math.hypot(px, py);
+    const d = rr / (S * 3.1), edge = Math.max(0, Math.min(1, (F / 2 - rr) / (F * 0.12)));
+    const halo = Math.exp(-d * d * 1.6) * (0.75 + 0.25 * Math.sin(ph * TAU * 2 - d * 6)) * edge;
+    const h = hash(c, r, seed + ((c * 7 + r * 13) % 5));
+    if (halo > 0.08 && h < halo * 0.45) {
+      const k = Math.min(4, 1 + Math.floor(halo * 4));
+      put(r * COLS + c, -1000, k, lerp3(PAL.halo, halo).map(v => v * (0.55 + halo * 0.45)), 0.5 + halo * 0.5);
+    }
+  }
+  /* 2. órbitas e elétrons */
+  ORBITS.forEach((o, k) => {
+    const NP = 420, ct = Math.cos(o.tilt), st = Math.sin(o.tilt);
+    const head = (ph * TAU * o.revs + k * 2.1) % TAU;
+    for (let j = 0; j < NP; j++) {
+      const a = j / NP * TAU;
+      const x = Math.cos(a) * o.rx, y = Math.sin(a) * o.ry;
+      const yy = y * Math.cos(.9), zz = y * Math.sin(.9);
+      const x2 = x * ct - zz * st, z2 = x * st + zz * ct;
+      const [X, Y, Z] = rot(x2, yy, z2);
+      const c = Math.floor((cx + X * S) / CW), r = Math.floor((cy + Y * S) / CH);
+      if (c < 0 || r < 0 || c >= COLS || r >= ROWS) continue;
+      const da = (head - a + Math.PI * 4) % TAU;
+      const depth = 0.45 + 0.55 * (Z + 4.3) / 8.6;
+      if (da < 0.6) {
+        const ti = Math.min(TRAIL.length - 1, Math.floor(da / 0.6 * TRAIL.length));
+        const ec = ti === 0 ? PAL.electron : PAL.orbits[k];
+        put(r * COLS + c, Z * S + 10, 200 + ti, ec.map(v => Math.min(255, v * (1 - da) * depth + 40)));
+        if (ti === 0) for (const [dc, dr] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const cc = c + dc, rr = r + dr;
+          if (cc >= 0 && rr >= 0 && cc < COLS && rr < ROWS) put(rr * COLS + cc, Z * S + 9, 9, PAL.orbits[k].map(v => v * depth));
+        }
+      } else {
+        const a2 = a + 0.02, xa2 = Math.cos(a2) * o.rx, ya2 = Math.sin(a2) * o.ry;
+        const yb = ya2 * Math.cos(.9), zb2 = ya2 * Math.sin(.9);
+        const [X2, Y2] = rot(xa2 * ct - zb2 * st, yb, xa2 * st + zb2 * ct);
+        const ang = Math.atan2((Y2 - Y) * S / CH * CW, (X2 - X) * S);
+        const oct = ((Math.round(ang / (Math.PI / 4)) % 4) + 4) % 4;
+        put(r * COLS + c, Z * S, 50 + oct, PAL.orbits[k].map(v => v * (0.5 + depth * 0.5)));
+      }
+    }
+  });
+  /* 3. núcleo */
+  const proj = nucleons.map(nu => { const [x, y, z] = rot(nu.x, nu.y, nu.z); return { X: cx + x * S, Y: cy + y * S, Z: z * S, p: nu.p, e: nu.e }; });
+  const rad = S * 0.5, rad2 = rad * rad;
+  const c0 = Math.max(0, Math.floor((cx - S * 2.3) / CW)), c1 = Math.min(COLS - 1, Math.ceil((cx + S * 2.3) / CW));
+  const r0 = Math.max(0, Math.floor((cy - S * 2.3) / CH)), r1 = Math.min(ROWS - 1, Math.ceil((cy + S * 2.3) / CH));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const px = (c + .5) * CW, py = (r + .5) * CH;
+    let best = -1e9, bn = null, bdx = 0, bdy = 0;
+    for (const nu of proj) {
+      const dx = px - nu.X, dy = py - nu.Y, d2 = dx * dx + dy * dy;
+      if (d2 >= rad2) continue;
+      const zs = nu.Z + Math.sqrt(rad2 - d2);
+      if (zs > best) { best = zs; bn = nu; bdx = dx; bdy = dy; }
+    }
+    if (!bn) continue;
+    const nz = (best - bn.Z) / rad, nx = bdx / rad, ny = bdy / rad;
+    const diff = Math.max(0, nx * LV[0] + ny * LV[1] + nz * LV[2]);
+    const spec = Math.pow(Math.max(0, nz * 0.9 + diff * 0.3), 18) * 0.5;
+    const depth = 0.75 + 0.25 * (bn.Z / (S * 1.6) + 1) / 2;
+    const glowPulse = 0.9 + 0.1 * Math.sin(ph * TAU * 3 + bn.X * 0.01);
+    const rim = Math.min(1, 0.25 + nz * 1.8);
+    const b = Math.min(1, (0.2 + diff * 0.7 + spec) * depth * glowPulse * rim);
+    const k = Math.max(1, Math.min(RAMP.length - 1, Math.round(b * (RAMP.length - 1))));
+    put(r * COLS + c, best, k, lerp3(bn.e ? PAL.hot : bn.p ? PAL.proton : PAL.neutron, bn.e ? b * (0.75 + 0.25 * Math.sin(ph * TAU * 4 + bn.X)) : b));
+  }
+  /* 4. rasteriza a grade de caracteres num buffer RGBA transparente */
+  const c = mk(F, F), g = c.getContext('2d'), img = g.createImageData(F, F), buf = new Uint32Array(img.data.buffer);
+  for (let i = 0; i < n; i++) {
+    const m = masks[chars[i]];
+    if (!m) continue;
+    const x0 = (i % COLS) * CW, y0 = ((i / COLS) | 0) * CH;
+    const col = (colb[i] << 16) | (colg[i] << 8) | colr[i], al = alpha[i];
+    const w = Math.min(CW, F - x0), h = Math.min(CH, F - y0);
+    for (let yy = 0; yy < h; yy++) {
+      const o = (y0 + yy) * F + x0, mo = yy * CW;
+      for (let xx = 0; xx < w; xx++) { const a = m[mo + xx]; if (a) buf[o + xx] = (Math.round(a * al) << 24) | col; }
+    }
+  }
+  g.putImageData(img, 0, 0);
+  // brilho de fósforo: cópia desfocada somada por baixo dos caracteres
+  const o = mk(F, F), og = o.getContext('2d');
+  og.filter = `blur(${Math.max(2, CH * 0.3)}px)`; og.globalAlpha = GLOW; og.drawImage(c, 0, 0);
+  og.filter = 'none'; og.globalAlpha = 1; og.globalCompositeOperation = 'lighter'; og.drawImage(c, 0, 0);
+  return o;
+}
+
+/* ---------- imagem indexada (paleta de até 256 cores) ----------
+   Os PNGs RGBA do canvas do fundo e dos quadros do núcleo ficam grandes demais para o initramfs.
+   Aqui só quantiza por corte na mediana (median cut); o atomterm-plymouth recebe
+   "idx:<largura>x<altura>:<paleta RGBA em base64>:<índices em base64>" e grava o PNG com zlib
+   (tipo de cor 3 + tRNS, que o libpng do Plymouth expande normalmente). */
+const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
+function quantize(px, maxColors) {            // px: Uint8ClampedArray RGBA -> { pal: [[r,g,b,a]], idx: Uint8Array }
+  const n = px.length / 4, counts = new Map();
+  for (let i = 0; i < n; i++) {
+    const a = px[i * 4 + 3]; if (!a) continue;
+    const key = ((px[i * 4] << 24) | (px[i * 4 + 1] << 16) | (px[i * 4 + 2] << 8) | a) >>> 0;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const cols = [...counts].map(([k, c]) => [k >>> 24, (k >>> 16) & 255, (k >>> 8) & 255, k & 255, c, k]);
+  let boxes = [cols];
+  const spread = (b) => { let best = -1, ch = 0; for (let c = 0; c < 4; c++) { let lo = 255, hi = 0; for (const v of b) { if (v[c] < lo) lo = v[c]; if (v[c] > hi) hi = v[c]; } const w = (hi - lo) * (c === 3 ? 1.5 : 1); if (w > best) { best = w; ch = c; } } return [best, ch]; };
+  while (boxes.length < maxColors) {
+    let bi = -1, bs = 0, bch = 0;
+    boxes.forEach((b, i) => { if (b.length < 2) return; const [w, ch] = spread(b); const wt = b.reduce((s, v) => s + v[4], 0); const score = w * Math.sqrt(wt); if (score > bs) { bs = score; bi = i; bch = ch; } });
+    if (bi < 0) break;
+    const b = boxes[bi].sort((x, y) => x[bch] - y[bch]), tot = b.reduce((s, v) => s + v[4], 0);
+    let acc = 0, cut = 1; for (let i = 0; i < b.length - 1; i++) { acc += b[i][4]; if (acc >= tot / 2) { cut = i + 1; break; } }
+    boxes.splice(bi, 1, b.slice(0, cut), b.slice(cut));
+  }
+  const pal = [[0, 0, 0, 0]], lut = new Map();
+  boxes.forEach(b => {
+    if (!b.length) return;
+    let r = 0, g = 0, bl = 0, a = 0, w = 0;
+    for (const v of b) { r += v[0] * v[4]; g += v[1] * v[4]; bl += v[2] * v[4]; a += v[3] * v[4]; w += v[4]; }
+    const k = pal.length; pal.push([r / w, g / w, bl / w, a / w].map(Math.round));
+    for (const v of b) lut.set(v[5], k);
+  });
+  const idx = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = px[i * 4 + 3]; if (!a) continue;
+    idx[i] = lut.get(((px[i * 4] << 24) | (px[i * 4 + 1] << 16) | (px[i * 4 + 2] << 8) | a) >>> 0);
+  }
+  return { pal, idx };
+}
+function indexed(canvas, colors) {
+  const w = canvas.width, h = canvas.height, px = canvas.getContext('2d').getImageData(0, 0, w, h).data;
+  const { pal, idx } = quantize(px, colors || 255);
+  const p = new Uint8Array(pal.length * 4); pal.forEach((c, i) => p.set(c, i * 4));
+  return `idx:${w}x${h}:${b64(p)}:${b64(idx)}`;
+}
+
+/* ---------- monta tudo ---------- */
+function build() {
+  out['bg.png'] = buildBackground();
+  layout.bg = { w: BGW, h: BGH };
+
+  buildMasks();
+  for (let i = 0; i < N; i++) out[`nucleus-${String(i).padStart(2, '0')}.png`] = nucleusFrame(i / N);
+  layout.items.nucleus = { x: Math.round(CX - F / 2), y: Math.round(NUC_CY - F / 2), w: F, h: F };
+
+  const t = glowText('NUCLEUS INDUSTRIES · TERMLINK', 46, UI.title, { spacing: 6 });
+  out['title.png'] = t; place('title', t, CX, L.title.cy);
+
+  const st = { boot: 'INICIALIZANDO REATOR...', shutdown: 'DESLIGANDO REATOR...', reboot: 'REINICIANDO REATOR...', update: 'ATUALIZANDO SISTEMAS...' };
+  for (const [k, s] of Object.entries(st)) { const c = glowText(s, 40, UI.text, { spacing: 3 }); out[`${k}.png`] = c; place(k, c, CX, L.status.cy); }
+  // cursor de bloco piscando (vai logo após o texto do modo)
+  const cur = glowText('█', 40, UI.text, { glow: 12 }); out['cursor.png'] = cur;
+  layout.items.cursor = { w: cur.width, h: cur.height, y: Math.round(L.status.cy - cur.height / 2), gap: -48 };
+
+  // barra de progresso: moldura + preenchimento em blocos
+  const B = L.bar, fr = frameBox(B.w, B.h, UI.ui, { inner: .06 });
+  out['progress-frame.png'] = fr.c; place('progress_frame', fr.c, CX, B.cy);
+  const iw = B.w - B.pad * 2, ih = B.h - B.pad * 2, step = 14, gl = 6;
+  const fc = mk(iw + gl * 2, ih + gl * 2), fg = fc.getContext('2d');
+  fg.shadowColor = rgba(UI.text, .9); fg.shadowBlur = gl; fg.fillStyle = UI.text;
+  for (let x = 0; x + step - 4 <= iw; x += step) fg.fillRect(gl + x, gl, step - 4, ih);
+  fg.shadowBlur = 0; fg.fillStyle = rgba('#ffffff', .25);
+  for (let x = 0; x + step - 4 <= iw; x += step) fg.fillRect(gl + x, gl + 2, step - 4, 3);
+  out['progress-fill.png'] = fc;
+  layout.items.progress_fill = { x: Math.round(CX - B.w / 2 + B.pad - gl), y: Math.round(B.cy - ih / 2 - gl), w: fc.width, h: fc.height, step, pad: gl, inner: iw };
+
+  // porcentagem "087%" à direita da barra: dígitos e % pré-renderizados (célula fixa)
+  const dc = 26, dpx = 30;
+  for (let d = 0; d <= 9; d++) out[`digit-${d}.png`] = glowText(String(d), dpx, UI.text, { cellW: dc, glow: 8 });
+  out['percent.png'] = glowText('%', dpx, UI.text, { cellW: dc, glow: 8 });
+  const dh = out['digit-0.png'].height, dw = out['digit-0.png'].width;
+  layout.items.digits = { x: Math.round(CX + B.w / 2 + 18), y: Math.round(B.cy - dh / 2), w: dw, h: dh, step: dc };
+
+  // senha: rótulo + moldura + um ● por caractere
+  const pl = glowText('CHAVE DE ACESSO:', 34, UI.accent, { spacing: 2 });
+  const bx = frameBox(560, 58, UI.ui, { inner: .08 });
+  const gap = 24, gw = pl.width + gap + bx.c.width, gx = CX - gw / 2;
+  out['password.png'] = pl; layout.items.password = { x: Math.round(gx), y: Math.round(L.pass.cy - pl.height / 2), w: pl.width, h: pl.height };
+  out['box.png'] = bx.c; layout.items.box = { x: Math.round(gx + pl.width + gap), y: Math.round(L.pass.cy - bx.c.height / 2), w: bx.c.width, h: bx.c.height, pad: bx.pad };
+  const bu = glowText('●', 26, UI.text, { cellW: 26, glow: 7 }); out['bullet.png'] = bu;
+  const bstep = 30, binner = 560 - 36;
+  layout.items.bullet = { x: layout.items.box.x + bx.pad + 18, y: Math.round(L.pass.cy - bu.height / 2), w: bu.width, h: bu.height, step: bstep, max: Math.floor(binner / bstep) };
+
+  // textos dinâmicos (Image.Text no Plymouth): posições de referência
+  layout.items.prompt = { cy: L.prompt.cy };
+  layout.items.message = { cy: L.message.cy };
+  layout.font = 'Ubuntu Mono';
+  // meia-largura/altura ocupada pelo conteúdo (em px de referência): o script usa para decidir a escala
+  let hw = 0, hh = 0;
+  for (const it of Object.values(layout.items)) if (it.w && it.x !== undefined) {
+    hw = Math.max(hw, Math.abs(it.x - CX), Math.abs(it.x + it.w - CX));
+    if (it.y !== undefined) hh = Math.max(hh, Math.abs(it.y - REF_H / 2), Math.abs(it.y + it.h - REF_H / 2));
+  }
+  hh = Math.max(hh, Math.abs(L.message.cy - REF_H / 2) + 30);
+  layout.content = { hw: Math.ceil(hw + 20), hh: Math.ceil(hh + 20) };
+
+  // publica os resultados
+  for (const [name, c] of Object.entries(out)) {
+    const pre = document.createElement('pre'); pre.id = name;
+    const big = name === 'bg.png' || name.startsWith('nucleus-');
+    pre.textContent = big && !q.has('rgba') ? indexed(c, name === 'bg.png' ? 255 : PALN) : c.toDataURL('image/png');
+    document.body.appendChild(pre);
+  }
+  const pre = document.createElement('pre'); pre.id = 'layout.json'; pre.textContent = JSON.stringify(layout); document.body.appendChild(pre);
+  document.title = 'done';
+}
+document.fonts.load(`bold 40px 'Ubuntu Mono'`).then(() => document.fonts.load(`${FS}px 'Fira Mono'`)).catch(() => {}).finally(() => { try { build(); } catch (e) { document.body.textContent = 'ERRO: ' + e; document.title = 'error'; } });
+</script></body></html>

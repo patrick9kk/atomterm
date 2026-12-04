@@ -1,0 +1,413 @@
+# ATOMTERM · tela de boot do Plymouth (variante @VARIANT@)
+# Gerado por bin/atomterm-plymouth a partir de share/plymouth/atomterm.script.in.
+# Linguagem de script do Plymouth: só while/if, funções "fun", Image/Sprite/Window/Plymouth/Math.
+# As imagens foram desenhadas para uma tela de referência @REF_W@x@REF_H@ e são escaladas
+# uma única vez (e de novo só se um monitor for conectado/desconectado).
+
+# ---------------------------------------------------------------- configuração
+NFRAMES = @FRAMES@;
+FRAME_TICKS = @FRAME_TICKS@;
+REF_W = @REF_W@;
+REF_H = @REF_H@;
+BG_W = @BG_W@;
+BG_H = @BG_H@;
+TEXT_R = @TEXT_R@; TEXT_G = @TEXT_G@; TEXT_B = @TEXT_B@;
+ACC_R = @ACCENT_R@; ACC_G = @ACCENT_G@; ACC_B = @ACCENT_B@;
+FONT_NAME = "@FONT@";
+
+# posições na tela de referência (canto superior esquerdo, largura, altura)
+TITLE_X = @TITLE_X@; TITLE_Y = @TITLE_Y@; TITLE_W = @TITLE_W@; TITLE_H = @TITLE_H@;
+NUC_X = @NUCLEUS_X@; NUC_Y = @NUCLEUS_Y@; NUC_W = @NUCLEUS_W@; NUC_H = @NUCLEUS_H@;
+BOOT_X = @BOOT_X@; BOOT_Y = @BOOT_Y@; BOOT_W = @BOOT_W@; BOOT_H = @BOOT_H@;
+SHUT_X = @SHUTDOWN_X@; SHUT_Y = @SHUTDOWN_Y@; SHUT_W = @SHUTDOWN_W@; SHUT_H = @SHUTDOWN_H@;
+REBO_X = @REBOOT_X@; REBO_Y = @REBOOT_Y@; REBO_W = @REBOOT_W@; REBO_H = @REBOOT_H@;
+UPDT_X = @UPDATE_X@; UPDT_Y = @UPDATE_Y@; UPDT_W = @UPDATE_W@; UPDT_H = @UPDATE_H@;
+CUR_Y = @CURSOR_Y@; CUR_W = @CURSOR_W@; CUR_H = @CURSOR_H@; CUR_GAP = @CURSOR_GAP@;
+BAR_X = @PROGRESS_FRAME_X@; BAR_Y = @PROGRESS_FRAME_Y@; BAR_W = @PROGRESS_FRAME_W@; BAR_H = @PROGRESS_FRAME_H@;
+FILL_X = @PROGRESS_FILL_X@; FILL_Y = @PROGRESS_FILL_Y@; FILL_W = @PROGRESS_FILL_W@; FILL_H = @PROGRESS_FILL_H@;
+FILL_STEP = @FILL_STEP@; FILL_PAD = @FILL_PAD@; FILL_INNER = @FILL_INNER@;
+DIG_X = @DIGITS_X@; DIG_Y = @DIGITS_Y@; DIG_W = @DIGITS_W@; DIG_H = @DIGITS_H@; DIG_STEP = @DIGIT_STEP@;
+PASS_X = @PASSWORD_X@; PASS_Y = @PASSWORD_Y@; PASS_W = @PASSWORD_W@; PASS_H = @PASSWORD_H@;
+BOX_X = @BOX_X@; BOX_Y = @BOX_Y@; BOX_W = @BOX_W@; BOX_H = @BOX_H@;
+BUL_X = @BULLET_X@; BUL_Y = @BULLET_Y@; BUL_W = @BULLET_W@; BUL_H = @BULLET_H@;
+BUL_STEP = @BULLET_STEP@; BUL_MAX = @BULLET_MAX@;
+PROMPT_CY = @PROMPT_CY@;
+MESSAGE_CY = @MESSAGE_CY@;
+CONTENT_HW = @CONTENT_HW@;   # meia-largura/altura ocupada pelo conteúdo, em px de referência
+CONTENT_HH = @CONTENT_HH@;
+
+Window.SetBackgroundTopColor(@BG_R@, @BG_G@, @BG_B@);
+Window.SetBackgroundBottomColor(@BG_R@, @BG_G@, @BG_B@);
+
+# ---------------------------------------------------------------- imagens originais
+src_bg = Image("bg.png");
+src_title = Image("title.png");
+src_frame = Image("progress-frame.png");
+src_fill = Image("progress-fill.png");
+src_pass = Image("password.png");
+src_box = Image("box.png");
+src_bullet = Image("bullet.png");
+src_cursor = Image("cursor.png");
+src_pct = Image("percent.png");
+
+mode = Plymouth.GetMode();
+if (mode == "shutdown") {
+    src_status = Image("shutdown.png"); ST_X = SHUT_X; ST_Y = SHUT_Y; ST_W = SHUT_W; ST_H = SHUT_H;
+} else if (mode == "reboot") {
+    src_status = Image("reboot.png"); ST_X = REBO_X; ST_Y = REBO_Y; ST_W = REBO_W; ST_H = REBO_H;
+} else if (mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade") {
+    src_status = Image("update.png"); ST_X = UPDT_X; ST_Y = UPDT_Y; ST_W = UPDT_W; ST_H = UPDT_H;
+} else {
+    src_status = Image("boot.png"); ST_X = BOOT_X; ST_Y = BOOT_Y; ST_W = BOOT_W; ST_H = BOOT_H;
+}
+
+i = 0;
+while (i < NFRAMES) {
+    if (i < 10) src_nuc[i] = Image("nucleus-0" + i + ".png");
+    else src_nuc[i] = Image("nucleus-" + i + ".png");
+    i = i + 1;
+}
+i = 0;
+while (i < 10) {
+    src_digit[i] = Image("digit-" + i + ".png");
+    i = i + 1;
+}
+
+# ---------------------------------------------------------------- sprites
+spr_bg = Sprite();          spr_bg.SetZ(-100);
+spr_title = Sprite();       spr_title.SetZ(10);
+spr_nuc = Sprite();         spr_nuc.SetZ(5);
+spr_status = Sprite();      spr_status.SetZ(10);
+spr_cursor = Sprite();      spr_cursor.SetZ(10);
+spr_frame = Sprite();       spr_frame.SetZ(10);
+spr_fill = Sprite();        spr_fill.SetZ(11);
+spr_pass = Sprite();        spr_pass.SetZ(20);
+spr_box = Sprite();         spr_box.SetZ(20);
+spr_prompt = Sprite();      spr_prompt.SetZ(20);
+spr_entry = Sprite();       spr_entry.SetZ(21);
+spr_message = Sprite();     spr_message.SetZ(20);
+i = 0;
+while (i < 4) {
+    spr_digit[i] = Sprite();
+    spr_digit[i].SetZ(10);
+    i = i + 1;
+}
+i = 0;
+while (i < BUL_MAX) {
+    spr_bul[i] = Sprite();
+    spr_bul[i].SetZ(21);
+    spr_bul[i].SetOpacity(0);
+    i = i + 1;
+}
+
+# ---------------------------------------------------------------- estado
+SCALE = 0;            # escala aplicada às imagens (0 = ainda não escalou)
+frame = 0;
+tick = 0;
+progress = 0;
+blocks = -1;          # blocos acesos na barra (cache para não recortar à toa)
+percent = -1;
+dialog = 0;           # 1 = senha, 2 = pergunta
+bullets = 0;
+prompt_text = "";
+entry_text = "";
+message_text = "";
+
+# ---------------------------------------------------------------- utilidades
+fun px (rx) {
+    return Math.Int(CX + (rx - REF_W / 2) * SCALE);
+}
+fun py (ry) {
+    return Math.Int(CY + (ry - REF_H / 2) * SCALE);
+}
+fun scaled (img, w, h) {
+    sw = Math.Int(w * SCALE + 0.5);
+    sh = Math.Int(h * SCALE + 0.5);
+    if (sw < 1) sw = 1;
+    if (sh < 1) sh = 1;
+    if (sw == w && sh == h) return img;
+    return img.Scale(sw, sh);
+}
+fun show (spr, img, x, y, opacity) {
+    if (img) {
+        spr.SetImage(img);
+        spr.SetX(x);
+        spr.SetY(y);
+        spr.SetOpacity(opacity);
+    } else {
+        spr.SetOpacity(0);
+    }
+}
+fun text_image (txt, r, g, b) {
+    if (!txt) return NULL;
+    return Image.Text(txt, r, g, b, 1, FONT_NAME + " " + FONT_PT, "center");
+}
+
+# ---------------------------------------------------------------- layout (todas as telas)
+fun layout () {
+    w = Window.GetWidth();
+    h = Window.GetHeight();
+    if (!w || !h || w < 1 || h < 1) return NULL;
+    global.CX = Window.GetX() + w / 2;
+    global.CY = Window.GetY() + h / 2;
+    global.FONT_PT = Math.Int(Math.Clamp(h / 80, 11, 24));
+
+    # área que o fundo precisa cobrir: a maior distância do centro até a borda de qualquer tela
+    hw = w / 2;
+    hh = h / 2;
+    n = 0;
+    while (n < 8) {
+        dw = Window.GetWidth(n);
+        dh = Window.GetHeight(n);
+        if (dw && dh) {
+            dx = Window.GetX(n);
+            dy = Window.GetY(n);
+            hw = Math.Max(hw, Math.Max(Math.Abs(dx - CX), Math.Abs(dx + dw - CX)));
+            hh = Math.Max(hh, Math.Max(Math.Abs(dy - CY), Math.Abs(dy + dh - CY)));
+        }
+        n = n + 1;
+    }
+    k = Math.Max(2 * hw / BG_W, 2 * hh / BG_H);
+    bw = Math.Int(BG_W * k + 0.999);
+    bh = Math.Int(BG_H * k + 0.999);
+    if (bw == BG_W && bh == BG_H) bg = src_bg;
+    else bg = src_bg.Scale(bw, bh);
+    show(spr_bg, bg, Math.Int(CX - bw / 2), Math.Int(CY - bh / 2), 1);
+
+    # mesma escala do fundo nesta tela (os círculos da malha casam com o núcleo), desde que o
+    # conteúdo caiba; senão encolhe até caber
+    s = Math.Max(w / REF_W, h / REF_H);
+    s = Math.Min(s, Math.Min(w / 2 / CONTENT_HW, h / 2 / CONTENT_HH));
+    if (s != SCALE) {
+        global.SCALE = s;
+        j = 0;
+        while (j < NFRAMES) {
+            global.nuc[j] = scaled(src_nuc[j], NUC_W, NUC_H);
+            j = j + 1;
+        }
+        j = 0;
+        while (j < 10) {
+            global.dig[j] = scaled(src_digit[j], DIG_W, DIG_H);
+            j = j + 1;
+        }
+        global.img_title = scaled(src_title, TITLE_W, TITLE_H);
+        global.img_status = scaled(src_status, ST_W, ST_H);
+        global.img_cursor = scaled(src_cursor, CUR_W, CUR_H);
+        global.img_frame = scaled(src_frame, BAR_W, BAR_H);
+        global.img_fill = scaled(src_fill, FILL_W, FILL_H);
+        global.img_pct = scaled(src_pct, DIG_W, DIG_H);
+        global.img_pass = scaled(src_pass, PASS_W, PASS_H);
+        global.img_box = scaled(src_box, BOX_W, BOX_H);
+        global.img_bullet = scaled(src_bullet, BUL_W, BUL_H);
+    }
+
+    show(spr_title, img_title, px(TITLE_X), py(TITLE_Y), 1);
+    show(spr_nuc, nuc[frame], px(NUC_X), py(NUC_Y), 1);
+    show(spr_status, img_status, px(ST_X), py(ST_Y), 1);
+    show(spr_cursor, img_cursor, px(ST_X + ST_W + CUR_GAP), py(CUR_Y), 1);
+    global.blocks = -1;
+    global.percent = -1;
+    draw_dialog();
+    draw_progress();
+    draw_message();
+}
+
+# ---------------------------------------------------------------- barra de progresso
+fun draw_progress () {
+    if (dialog) {
+        spr_frame.SetOpacity(0);
+        spr_fill.SetOpacity(0);
+        j = 0;
+        while (j < 4) {
+            spr_digit[j].SetOpacity(0);
+            j = j + 1;
+        }
+        return NULL;
+    }
+    show(spr_frame, img_frame, px(BAR_X), py(BAR_Y), 1);
+
+    p = Math.Clamp(progress, 0, 1);
+    nb = Math.Int(p * FILL_INNER / FILL_STEP);
+    if (nb != blocks) {
+        global.blocks = nb;
+        if (nb < 1) {
+            spr_fill.SetOpacity(0);
+        } else {
+            cw = Math.Int((FILL_PAD * 2 + nb * FILL_STEP - 4) * SCALE + 0.5);
+            fw = img_fill.GetWidth();
+            if (cw > fw) cw = fw;
+            show(spr_fill, img_fill.Crop(0, 0, cw, img_fill.GetHeight()), px(FILL_X), py(FILL_Y), 1);
+        }
+    } else if (nb >= 1) {
+        spr_fill.SetOpacity(1);
+    }
+
+    pc = Math.Int(p * 100 + 0.5);
+    if (pc != percent) {
+        global.percent = pc;
+        show(spr_digit[0], dig[Math.Int(pc / 100) % 10], px(DIG_X), py(DIG_Y), 1);
+        show(spr_digit[1], dig[Math.Int(pc / 10) % 10], px(DIG_X + DIG_STEP), py(DIG_Y), 1);
+        show(spr_digit[2], dig[pc % 10], px(DIG_X + DIG_STEP * 2), py(DIG_Y), 1);
+        show(spr_digit[3], img_pct, px(DIG_X + DIG_STEP * 3), py(DIG_Y), 1);
+    } else {
+        j = 0;
+        while (j < 4) {
+            spr_digit[j].SetOpacity(1);
+            j = j + 1;
+        }
+    }
+}
+
+fun boot_progress_callback (duration, value) {
+    if (mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade") return NULL;
+    global.progress = value;
+    if (SCALE) draw_progress();
+}
+Plymouth.SetBootProgressFunction(boot_progress_callback);
+
+fun system_update_callback (value) {
+    global.progress = value / 100;
+    if (SCALE) draw_progress();
+}
+Plymouth.SetSystemUpdateFunction(system_update_callback);
+
+# ---------------------------------------------------------------- senha / pergunta
+fun draw_dialog () {
+    if (!dialog) {
+        spr_pass.SetOpacity(0);
+        spr_box.SetOpacity(0);
+        spr_prompt.SetOpacity(0);
+        spr_entry.SetOpacity(0);
+        j = 0;
+        while (j < BUL_MAX) {
+            spr_bul[j].SetOpacity(0);
+            j = j + 1;
+        }
+        spr_status.SetOpacity(1);
+        spr_cursor.SetOpacity(1);
+        return NULL;
+    }
+    spr_status.SetOpacity(0);
+    spr_cursor.SetOpacity(0);
+    if (dialog == 1) {
+        show(spr_pass, img_pass, px(PASS_X), py(PASS_Y), 1);
+        bx = px(BOX_X);
+    } else {
+        spr_pass.SetOpacity(0);
+        bx = Math.Int(CX - img_box.GetWidth() / 2);
+    }
+    show(spr_box, img_box, bx, py(BOX_Y), 1);
+
+    if (prompt_text) {
+        pimg = text_image(prompt_text, ACC_R, ACC_G, ACC_B);
+        if (pimg) show(spr_prompt, pimg, Math.Int(CX - pimg.GetWidth() / 2), Math.Int(py(PROMPT_CY) - pimg.GetHeight() / 2), 1);
+        else spr_prompt.SetOpacity(0);
+    } else {
+        spr_prompt.SetOpacity(0);
+    }
+
+    j = 0;
+    while (j < BUL_MAX) {
+        if (dialog == 1 && j < bullets) show(spr_bul[j], img_bullet, px(BUL_X + j * BUL_STEP), py(BUL_Y), 1);
+        else spr_bul[j].SetOpacity(0);
+        j = j + 1;
+    }
+
+    if (dialog == 2 && entry_text) {
+        eimg = Image.Text(entry_text, TEXT_R, TEXT_G, TEXT_B, 1, FONT_NAME + " " + FONT_PT, "left");
+        if (eimg) show(spr_entry, eimg, bx + Math.Int(24 * SCALE), Math.Int(py(BOX_Y + BOX_H / 2) - eimg.GetHeight() / 2), 1);
+        else spr_entry.SetOpacity(0);
+    } else {
+        spr_entry.SetOpacity(0);
+    }
+}
+
+fun display_password_callback (prompt, count) {
+    global.dialog = 1;
+    global.prompt_text = prompt;
+    global.bullets = count;
+    if (SCALE) {
+        draw_dialog();
+        draw_progress();
+    }
+}
+Plymouth.SetDisplayPasswordFunction(display_password_callback);
+
+fun display_question_callback (prompt, entry) {
+    global.dialog = 2;
+    global.prompt_text = prompt;
+    global.entry_text = entry;
+    if (SCALE) {
+        draw_dialog();
+        draw_progress();
+    }
+}
+Plymouth.SetDisplayQuestionFunction(display_question_callback);
+
+fun display_normal_callback () {
+    global.dialog = 0;
+    global.blocks = -1;
+    global.percent = -1;
+    if (SCALE) {
+        draw_dialog();
+        draw_progress();
+    }
+}
+Plymouth.SetDisplayNormalFunction(display_normal_callback);
+
+# ---------------------------------------------------------------- mensagens
+fun draw_message () {
+    if (!message_text) {
+        spr_message.SetOpacity(0);
+        return NULL;
+    }
+    mimg = text_image(message_text, TEXT_R, TEXT_G, TEXT_B);
+    if (mimg) show(spr_message, mimg, Math.Int(CX - mimg.GetWidth() / 2), Math.Int(py(MESSAGE_CY) - mimg.GetHeight() / 2), 1);
+    else spr_message.SetOpacity(0);
+}
+
+fun display_message_callback (text) {
+    global.message_text = text;
+    if (SCALE) draw_message();
+}
+Plymouth.SetDisplayMessageFunction(display_message_callback);
+
+fun hide_message_callback (text) {
+    if (text == message_text) {
+        global.message_text = "";
+        if (SCALE) draw_message();
+    }
+}
+Plymouth.SetHideMessageFunction(hide_message_callback);
+
+# ---------------------------------------------------------------- animação (~50 chamadas/s)
+fun refresh_callback () {
+    if (!SCALE) return NULL;
+    global.tick = tick + 1;
+    if (tick % FRAME_TICKS == 0) {
+        global.frame = (frame + 1) % NFRAMES;
+        spr_nuc.SetImage(nuc[frame]);
+    }
+    if (!dialog) {
+        if (tick % 50 < 28) spr_cursor.SetOpacity(1);
+        else spr_cursor.SetOpacity(0);
+    }
+}
+Plymouth.SetRefreshFunction(refresh_callback);
+
+fun hotplug_callback () {
+    layout();
+}
+Plymouth.SetDisplayHotplugFunction(hotplug_callback);
+
+fun quit_callback () {
+    global.dialog = 0;
+    global.progress = 1;
+    if (SCALE) {
+        draw_dialog();
+        draw_progress();
+    }
+}
+Plymouth.SetQuitFunction(quit_callback);
+
+layout();

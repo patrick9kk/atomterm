@@ -22,13 +22,33 @@ SRC = SYS / "com.system76.CosmicTheme.Dark" / "v1"        # COSMIC antigo: cores
 SRC2 = SYS / "com.system76.CosmicTheme.Dark" / "v2"       # COSMIC 1.x: cores em hex #RRGGBBAA
 SRC2_BUILDER = SYS / "com.system76.CosmicTheme.Dark.Builder" / "v2"
 ICON_THEME = "atomterm-icons"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "atomterm"
+MONO_UI = not (CONF / "font-sans").exists()      # atomterm font sans: mantém a fonte normal do sistema
+
+
+def ui_font():
+    """Fonte monoespaçada para a interface (visual de terminal), a melhor instalada."""
+    import subprocess
+    try:
+        fams = subprocess.run(["fc-list", ":", "family"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    for fam in ("Fira Mono", "DejaVu Sans Mono", "Ubuntu Mono", "Noto Sans Mono"):
+        if any(line.split(",")[0].strip() == fam for line in fams.splitlines()):
+            return fam
+    return None
+
+
+def font_ron(family):
+    return f'(\n    family: "{family}",\n    weight: Normal,\n    stretch: Normal,\n    style: Normal,\n)'
+
 ICONS_OK = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "icons" / ICON_THEME / "index.theme").exists()   # só usa se instalado
 FROSTED = ("frosted_windows", "frosted_panel", "frosted_applets", "frosted_system_interface",
            "frosted_maximized_apps")
 NEUTRAL_TINT = {"full": (0.118, 0.227, 0.353), "cherenkov": (0.118, 0.227, 0.353), "robco": (0.118, 0.290, 0.165)}
 
 VARIANTS = {   # escuro da rampa, claro da rampa (texto), destaque
-    "full":      ((0.008, 0.040, 0.063), (0.902, 0.973, 1.000), (0.180, 0.608, 1.000)),
+    "full":      ((0.008, 0.040, 0.063), (0.800, 1.000, 0.860), (0.180, 0.608, 1.000)),   # texto verde-fósforo
     "cherenkov": ((0.008, 0.031, 0.078), (0.800, 0.930, 1.000), (0.180, 0.608, 1.000)),
     "robco":     ((0.008, 0.040, 0.016), (0.714, 1.000, 0.784), (0.200, 1.000, 0.400)),
 }
@@ -89,6 +109,7 @@ def hexc(c):
 
 def write_v2(cosmic, v, dark, light, accent):
     """Tema v2 (o que o COSMIC 1.x realmente lê) + Builder v2 (base do app Configurações)."""
+    fam = ui_font() if MONO_UI else None
     out = cosmic / "com.system76.CosmicTheme.Dark" / "v2"
     out.mkdir(parents=True, exist_ok=True)
     for f in SRC2.iterdir():
@@ -103,6 +124,8 @@ def write_v2(cosmic, v, dark, light, accent):
             text = "false"                            # sólido, sem desfoque: visual de terminal
         elif f.name == "icon_theme" and ICONS_OK:
             text = f'"{ICON_THEME}"'                  # pastas e lugares recoloridos (atomterm-icons)
+        elif f.name in ("font", "mono_font") and fam:
+            text = font_ron(fam)                      # interface em fonte de terminal
         else:
             text = transform_hex(text, dark, light, accent)
         put(out / f.name, text)
@@ -116,6 +139,8 @@ def write_v2(cosmic, v, dark, light, accent):
     for f in SRC2_BUILDER.iterdir():
         if f.name == "icon_theme" and ICONS_OK:
             text = f'"{ICON_THEME}"'
+        elif f.name in ("font", "mono_font") and fam:
+            text = font_ron(fam)
         elif f.name in over:
             text = over[f.name]
         elif f.name in FROSTED:
@@ -123,6 +148,11 @@ def write_v2(cosmic, v, dark, light, accent):
         else:
             text = transform_hex(f.read_text(), dark, light, accent)
         put(b / f.name, text)
+    # CosmicTk: densidade e cabeçalho compactos (painéis e listas mais "de terminal")
+    tk = cosmic / "com.system76.CosmicTk" / "v1"
+    tk.mkdir(parents=True, exist_ok=True)
+    put(tk / "interface_density", "Compact")
+    put(tk / "header_size", "Compact")
     return out
 
 

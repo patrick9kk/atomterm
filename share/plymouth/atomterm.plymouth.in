@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=ATOMTERM
+Description=@DESCRIPTION@ (variante @VARIANT@)
+ModuleName=script
+
+[script]
+ImageDir=@THEME_DIR@
+ScriptFile=@THEME_DIR@/atomterm.script

@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<!-- ATOMTERM · prévia da tela de boot (Plymouth) sem root.
+     Carrega os MESMOS PNGs e o layout.json gerados por `atomterm-plymouth build` e repete a lógica
+     do atomterm.script (escala, posições, barra, senha, mensagens).
+     Parâmetros: ?dir=<pasta do tema, relativa a esta página ou file:///...>
+                 &mode=boot|shutdown|reboot|updates  &p=0.42  &pass=6  &msg=texto  &q=pergunta
+                 &w=2560&h=1600 (tela simulada)  &ui=0 (esconde o painel, para capturas)  &frame=N (congela) -->
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ATOMTERM · boot</title>
+<style>
+:root{--bg:#05080c;--panel:#0b1420;--line:#1f3a55;--fg:#cfe8ff;--dim:#6f8fa8;--acc:#2E9BFF}
+@media (prefers-color-scheme: light){:root:not([data-theme="dark"]){--bg:#e9eef3;--panel:#fff;--line:#b9c9d8;--fg:#10202e;--dim:#4f6475;--acc:#1767b0}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:14px/1.4 'Ubuntu Mono','Fira Mono','DejaVu Sans Mono',monospace}
+body{display:flex;flex-direction:column}
+#stage{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;padding:12px}
+canvas{display:block;max-width:100%;max-height:100%;box-shadow:0 0 0 1px var(--line)}
+body.bare #stage{padding:0}body.bare canvas{box-shadow:none}
+#ui{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:10px 16px;background:var(--panel);border-top:1px solid var(--line)}
+#ui button,#ui select,#ui input[type=text]{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);padding:5px 10px;border-radius:2px;cursor:pointer}
+#ui button.on{border-color:var(--acc);color:var(--acc)}
+#ui label{display:flex;align-items:center;gap:6px;color:var(--dim)}
+#ui input[type=range]{width:160px;accent-color:var(--acc)}
+#ui .grp{display:flex;gap:6px;flex-wrap:wrap}
+#err{position:fixed;inset:auto 16px 80px 16px;padding:12px 14px;background:#300;color:#fcc;border:1px solid #a33;display:none;white-space:pre-wrap}
+</style></head>
+<body>
+<div id="stage"><canvas id="c"></canvas></div>
+<div id="ui">
+  <div class="grp" id="modes">
+    <button data-mode="boot">boot</button><button data-mode="shutdown">desligar</button>
+    <button data-mode="reboot">reiniciar</button><button data-mode="updates">atualizar</button>
+  </div>
+  <div class="grp"><button id="bpass">senha</button><button id="bq">pergunta</button><button id="bmsg">mensagem</button></div>
+  <label>progresso <input type="range" id="prog" min="0" max="100" value="42"></label>
+  <label><input type="checkbox" id="auto"> automático</label>
+  <label>tela <select id="res">
+    <option value="2560x1600">2560×1600 (eDP)</option><option value="1280x800">1280×800 (eDP escala 2)</option>
+    <option value="1920x1080">1920×1080 (HDMI)</option><option value="3840x2160">3840×2160</option><option value="1024x768">1024×768</option>
+  </select></label>
+  <span id="info" style="color:var(--dim)"></span>
+</div>
+<div id="err"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const DIR = (q.get('dir') || '../build/plymouth').replace(/\/$/, '');
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+if (q.get('ui') === '0') { document.getElementById('ui').style.display = 'none'; document.body.classList.add('bare'); }
+
+const st = {
+  mode: q.get('mode') || 'boot', progress: q.has('p') ? +q.get('p') : 0.42, dialog: 0, bullets: 0,
+  prompt: '', entry: '', message: q.get('msg') || '', tick: 0, frame: 0,
+  W: 2560, H: 1600,
+};
+if (q.has('pass')) { st.dialog = 1; st.bullets = +q.get('pass'); st.prompt = q.get('prompt') || 'Digite a senha do disco'; }
+if (q.has('q')) { st.dialog = 2; st.prompt = q.get('q'); st.entry = q.get('entry') || ''; }
+if (q.has('w') && q.has('h')) { st.W = +q.get('w'); st.H = +q.get('h'); }
+
+let L, IM = {};
+function fail(msg) { const e = document.getElementById('err'); e.textContent = msg; e.style.display = 'block'; }
+
+function loadLayout() {
+  return fetch(DIR + '/layout.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(() => new Promise((ok, no) => {
+    const s = document.createElement('script'); s.src = DIR + '/layout.js';          // file:// não permite fetch
+    s.onload = () => window.ATOMTERM_LAYOUT ? ok(window.ATOMTERM_LAYOUT) : no();
+    s.onerror = no; document.head.appendChild(s);
+  }));
+}
+function loadImg(name) {
+  return new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(IM[name] = i); i.onerror = () => no(name); i.src = DIR + '/' + name; });
+}
+
+/* ---------- mesma lógica do atomterm.script ---------- */
+function statusName() {
+  const m = st.mode;
+  return m === 'shutdown' ? 'shutdown' : m === 'reboot' ? 'reboot' : (m === 'updates' || m === 'system-upgrade' || m === 'firmware-upgrade') ? 'update' : 'boot';
+}
+function draw() {
+  const W = st.W, H = st.H, it = L.items, RW = L.ref.w, RH = L.ref.h;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  const CX = W / 2, CY = H / 2, S = Math.min(Math.max(W / RW, H / RH), W / 2 / L.content.hw, H / 2 / L.content.hh);
+  const px = rx => Math.trunc(CX + (rx - RW / 2) * S), py = ry => Math.trunc(CY + (ry - RH / 2) * S);
+  const sc = v => Math.max(1, Math.trunc(v * S + 0.5));
+  const put = (img, x, y, w, h) => ctx.drawImage(img, x, y, sc(w), sc(h));
+  ctx.fillStyle = L.colors.bg; ctx.fillRect(0, 0, W, H);
+  // fundo cobrindo a tela inteira (cover)
+  const k = Math.max(W / L.bg.w, H / L.bg.h), bw = Math.trunc(L.bg.w * k + 0.999), bh = Math.trunc(L.bg.h * k + 0.999);
+  ctx.drawImage(IM['bg.png'], Math.trunc(CX - bw / 2), Math.trunc(CY - bh / 2), bw, bh);
+  put(IM['title.png'], px(it.title.x), py(it.title.y), it.title.w, it.title.h);
+  const fn = 'nucleus-' + String(st.frame).padStart(2, '0') + '.png';
+  put(IM[fn], px(it.nucleus.x), py(it.nucleus.y), it.nucleus.w, it.nucleus.h);
+  const fpt = Math.trunc(Math.min(24, Math.max(11, H / 80)));
+  const font = `${fpt * 96 / 72}px 'Ubuntu Mono',monospace`;
+  const txt = (s, col, cy, align = 'center', x = CX) => {
+    ctx.font = font; ctx.fillStyle = col; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(s, x, cy);
+  };
+  if (!st.dialog) {
+    const sn = statusName(), si = it[sn];
+    put(IM[sn + '.png'], px(si.x), py(si.y), si.w, si.h);
+    if (st.tick % 50 < 28) put(IM['cursor.png'], px(si.x + si.w + it.cursor.gap), py(it.cursor.y), it.cursor.w, it.cursor.h);
+    // barra
+    const f = it.progress_frame, fl = it.progress_fill, p = Math.max(0, Math.min(1, st.progress));
+    put(IM['progress-frame.png'], px(f.x), py(f.y), f.w, f.h);
+    const nb = Math.trunc(p * fl.inner / fl.step);
+    if (nb >= 1) {
+      const fw = sc(fl.w), fh = sc(fl.h), cw = Math.min(fw, Math.trunc((fl.pad * 2 + nb * fl.step - 4) * S + 0.5));
+      // como no script: escala a imagem inteira e recorta a largura
+      ctx.drawImage(IM['progress-fill.png'], 0, 0, cw / fw * fl.w, fl.h, px(fl.x), py(fl.y), cw, fh);
+    }
+    const pc = Math.trunc(p * 100 + 0.5), d = it.digits, ds = [Math.trunc(pc / 100) % 10, Math.trunc(pc / 10) % 10, pc % 10];
+    ds.forEach((v, i) => put(IM[`digit-${v}.png`], px(d.x + d.step * i), py(d.y), d.w, d.h));
+    put(IM['percent.png'], px(d.x + d.step * 3), py(d.y), d.w, d.h);
+  } else {
+    const b = it.box; let bx;
+    if (st.dialog === 1) { put(IM['password.png'], px(it.password.x), py(it.password.y), it.password.w, it.password.h); bx = px(b.x); }
+    else bx = Math.trunc(CX - sc(b.w) / 2);
+    put(IM['box.png'], bx, py(b.y), b.w, b.h);
+    if (st.prompt) txt(st.prompt, L.colors.accent, py(it.prompt.cy));
+    if (st.dialog === 1) for (let j = 0; j < Math.min(st.bullets, it.bullet.max); j++) put(IM['bullet.png'], px(it.bullet.x + j * it.bullet.step), py(it.bullet.y), it.bullet.w, it.bullet.h);
+    if (st.dialog === 2 && st.entry) txt(st.entry, L.colors.text, py(b.y + b.h / 2), 'left', bx + Math.trunc(24 * S));
+  }
+  if (st.message) txt(st.message, L.colors.text, py(it.message.cy));
+  document.getElementById('info').textContent = `${L.variant} · ${W}×${H} · escala ${S.toFixed(3)} · quadro ${st.frame}/${L.frames}`;
+}
+
+/* ---------- laço: 50 chamadas/s como o refresh do Plymouth ---------- */
+function start() {
+  const freeze = q.has('frame'); if (freeze) st.frame = (+q.get('frame')) % L.frames;
+  let acc = 0, last = performance.now();
+  const loop = (now) => {
+    acc += now - last; last = now;
+    while (acc >= 20) {
+      acc -= 20; st.tick++;
+      if (!freeze && st.tick % (L.frame_ticks || 2) === 0) st.frame = (st.frame + 1) % L.frames;
+      if (document.getElementById('auto').checked && !st.dialog) {
+        st.progress = (st.progress + 0.002) % 1.0001; document.getElementById('prog').value = Math.round(st.progress * 100);
+      }
+    }
+    draw(); requestAnimationFrame(loop);
+  };
+  draw(); requestAnimationFrame(loop);
+}
+
+/* ---------- controles ---------- */
+function syncButtons() {
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === st.mode));
+  document.getElementById('bpass').classList.toggle('on', st.dialog === 1);
+  document.getElementById('bq').classList.toggle('on', st.dialog === 2);
+  document.getElementById('bmsg').classList.toggle('on', !!st.message);
+}
+document.querySelectorAll('#modes button').forEach(b => b.onclick = () => { st.mode = b.dataset.mode; st.dialog = 0; syncButtons(); });
+let typer = null;
+document.getElementById('bpass').onclick = () => {
+  clearInterval(typer);
+  if (st.dialog === 1) { st.dialog = 0; syncButtons(); return; }
+  st.dialog = 1; st.bullets = 0; st.prompt = 'Digite a senha para desbloquear o disco (nvme0n1p3_crypt)';
+  typer = setInterval(() => { if (st.dialog !== 1 || st.bullets >= 12) return clearInterval(typer); st.bullets++; }, 260);
+  syncButtons();
+};
+document.getElementById('bq').onclick = () => {
+  if (st.dialog === 2) st.dialog = 0; else { st.dialog = 2; st.prompt = 'Continuar mesmo assim? [s/N]'; st.entry = 's'; }
+  syncButtons();
+};
+document.getElementById('bmsg').onclick = () => { st.message = st.message ? '' : '/dev/nvme0n1p2: limpo, 412873/3907584 arquivos'; syncButtons(); };
+document.getElementById('prog').value = Math.round(st.progress * 100);
+document.getElementById('prog').oninput = e => { st.progress = e.target.value / 100; };
+const res = document.getElementById('res');
+res.value = `${st.W}x${st.H}`;
+res.onchange = () => { [st.W, st.H] = res.value.split('x').map(Number); };
+
+loadLayout().then(lay => {
+  L = lay;
+  const names = ['bg.png', 'title.png', 'boot.png', 'shutdown.png', 'reboot.png', 'update.png', 'cursor.png', 'progress-frame.png',
+    'progress-fill.png', 'percent.png', 'password.png', 'box.png', 'bullet.png'];
+  for (let d = 0; d < 10; d++) names.push(`digit-${d}.png`);
+  for (let i = 0; i < L.frames; i++) names.push('nucleus-' + String(i).padStart(2, '0') + '.png');
+  return Promise.all(names.map(loadImg));
+}).then(() => document.fonts.load(`20px 'Ubuntu Mono'`).catch(() => {})).then(() => { syncButtons(); start(); document.title = 'ATOMTERM · boot · ' + L.variant; })
+  .catch(e => fail(`Não consegui carregar o tema de "${DIR}" (${e || 'layout.json'}).\n` +
+    `Gere com: bin/atomterm-plymouth build full <pasta>  e abra  preview/boot.html?dir=<pasta>`));
+</script>
+</body></html>

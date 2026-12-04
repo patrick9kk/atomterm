@@ -16,7 +16,7 @@ e o brilho azul da **radiação Cherenkov**.
 | **Cherenkov** | `atomterm switch cherenkov` | só azul, com o brilho do reator |
 | **RobCo** | `atomterm switch robco` | só verde fósforo |
 
-## O que está pronto (fase 1)
+## O que está pronto
 
 - **Terminal (COSMIC Terminal):** três paletas de cores.
 - **Prompt do bash** `┌─[☢ usuario@host]─[~]` / `└─▶`.
@@ -38,6 +38,9 @@ e o brilho azul da **radiação Cherenkov**.
   O clique abre um menu com **Pausar/Retomar** (congela o quadro e a CPU vai a zero) e
   **Desligar animação**, que encerra o WebKit e libera também a memória.
 
+- **Interfaces em estilo terminal:** Configurações, Arquivos, painel e diálogos do COSMIC usam fonte
+  monoespaçada (Fira Mono, ou a melhor instalada) e densidade compacta. Na variante Completa o texto é
+  verde-fósforo, com destaques em azul Cherenkov. `atomterm font sans` volta à fonte normal do sistema.
 - **Tema da interface do COSMIC (fase 2):** painel, dock, janelas, botões e apps COSMIC nas cores
   da variante, com cantos retos de terminal e borda azul (ou verde) na janela ativa. Gerado por
   `bin/atomterm-theme` a partir do tema escuro padrão do sistema, recolorindo cada cor.
@@ -92,6 +95,28 @@ e o brilho azul da **radiação Cherenkov**.
   - O COSMIC toca alguns sons com caminho fixo em `/usr/share/sounds` (volume, bateria fraca);
     esses continuam os do sistema.
 
+- **Tela de boot (fase 6):** tema Plymouth com o módulo `script`.
+  - Fundo de prancha de engenharia, núcleo em ASCII girando (24 quadros em laço) e
+    "INICIALIZANDO REATOR..." com cursor piscando.
+  - Barra segmentada com porcentagem real.
+  - Textos próprios para desligar, reiniciar e atualizar.
+  - Campo "CHAVE DE ACESSO" para disco criptografado.
+  - Mensagens do sistema em fonte monoespaçada; o layout se refaz quando um monitor é conectado.
+  - Tudo é desenhado por `wallpaper/plymouth.html` (Chrome headless) e montado por
+    `bin/atomterm-plymouth`, que também valida o script (imagens, sintaxe e funções da API).
+  - **Instalar exige senha**, por isso é um passo à parte:
+    ```bash
+    atomterm boot build          # gera e valida, sem root (prévia: preview/boot.html?dir=...)
+    atomterm boot setup          # instala, seleciona e regenera o initramfs (pede sudo)
+    atomterm boot test           # opcional, numa TTY (Ctrl+Alt+F3): mostra o splash sem reiniciar
+    atomterm boot remove         # volta para a tela de boot original (pede sudo)
+    ```
+    O `setup` guarda uma cópia do initrd e da escolha de tema em `/var/backups/atomterm/boot`.
+    Ele confere se o tema entrou no initramfs e, se algo falhar, **reverte sozinho**. Não mexe nos
+    parâmetros do kernel nem no carregador de boot.
+  - O `atomterm off` não remove a tela de boot (isso exigiria senha); ele avisa para rodar
+    `atomterm boot remove`.
+  - Se um dia o splash não aparecer, o boot continua normalmente (a tela só fica preta até o login).
 - **Tela de login e de bloqueio (fase 7):** o `cosmic-greeter` lê, para cada usuário, o tema v2 e o
   wallpaper da configuração dele (o daemon roda como root e envia a imagem para a tela de login).
   Com o tema gravado no v2 desde a fase 3, a tela de login e a de bloqueio aparecem nas cores da
@@ -99,9 +124,9 @@ e o brilho azul da **radiação Cherenkov**.
   devolve o visual original a elas. `atomterm login preview` bloqueia a sessão para conferir.
   Layout e textos do greeter não são personalizáveis sem recompilá-lo.
 
-### Em desenvolvimento
+### Próximas ideias
 
-- Próxima fase: tela de boot (Plymouth).
+- Prévias interativas (`preview/`) para todas as variantes e um instalador único.
 
 ## Instalação
 
@@ -142,6 +167,7 @@ atomterm tray on|off                 botão na barra superior para pausar a anim
 atomterm widget on|off|monitor [n]   painel de status (monitor automático = o maior)
 atomterm sounds on|off|test          sons do tema
 atomterm login preview               bloqueia a sessão para ver o visual da tela de login
+atomterm boot build|setup|remove|status|test   tela de boot (setup/remove pedem sudo)
 ```
 
 ## Como funciona
@@ -157,6 +183,8 @@ atomterm login preview               bloqueia a sessão para ver o visual da tel
 | `bin/atomterm-cursors` | Gera o tema de cursores (Xcursor) |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |
+| `bin/atomterm-plymouth`, `wallpaper/plymouth.html`, `share/plymouth/` | Gera e valida o tema de boot (Plymouth) |
+| `preview/boot.html` | Prévia da tela de boot no navegador, com os mesmos PNGs do tema |
 | `bin/atomterm-sounds` | Sintetiza o tema de sons (WAV) e toca os sons dos eventos |
 | `bin/atomterm-widget` | Painel de status TERMLINK (usado pelo `atomterm-bg`; `--preview` para testar) |
 | `bin/atomterm-bg` | Mostra o wallpaper animado e o painel atrás das janelas; congela na bateria |
@@ -171,6 +199,7 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 - `com.system76.CosmicTerm/v1/{color_schemes_dark,syntax_theme_dark}`
 - `com.system76.CosmicTheme.Dark/v1/*` e `com.system76.CosmicTheme.Dark.Builder/v1/{accent,bg_color,corner_radii,window_hint}`
 - `com.system76.CosmicTheme.Dark/v2/*` e `com.system76.CosmicTheme.Dark.Builder/v2/*`
+- `com.system76.CosmicTk/v1/{interface_density,header_size}`
 
 Fora do COSMIC, a fase 3 cria `~/.local/share/icons/atomterm-icons`, `atomterm-cursors` e
 `default/index.theme` (cursor do compositor) e troca o `cursor-theme` do GNOME. O `off` desfaz tudo e

@@ -10,7 +10,9 @@
 #   atomterm tray on|off                 botão na barra superior para pausar a animação
 #   atomterm widget on|off|monitor [n]   painel de status TERMLINK na área de trabalho
 #   atomterm sounds on|off|test          sons do tema (CRT, Geiger, rádio)
+#   atomterm font mono|sans              interface em fonte de terminal (padrão) ou normal
 #   atomterm login preview               bloqueia a sessão para ver o visual da tela de login
+#   atomterm boot build|setup|remove|status|test   tela de boot (Plymouth; setup/remove pedem sudo)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -38,6 +40,7 @@ MANAGED=(
 for _f in /usr/share/cosmic/com.system76.CosmicTheme.Dark/v1/*; do   # tema calculado (fase 2, COSMIC antigo)
   [[ -e $_f ]] && MANAGED+=("com.system76.CosmicTheme.Dark/v1/${_f##*/}")
 done
+MANAGED+=(com.system76.CosmicTk/v1/interface_density com.system76.CosmicTk/v1/header_size)   # densidade compacta
 for _d in com.system76.CosmicTheme.Dark com.system76.CosmicTheme.Dark.Builder; do   # COSMIC 1.x lê o v2
   for _f in /usr/share/cosmic/$_d/v2/*; do
     [[ -e $_f ]] && MANAGED+=("$_d/v2/${_f##*/}")
@@ -327,6 +330,160 @@ sounds_test() {
   done
 }
 
+# ---------- tela de boot: Plymouth (fase 6) ----------
+# Tudo o que não precisa de root (gerar e validar o tema) roda antes; o resto é um único bloco com sudo,
+# com backup do initrd e da escolha de tema, conferência do initramfs e reversão automática.
+BOOT_BUILD="$DATA/plymouth/atomterm"
+BOOT_MARK="$CONF/atomterm/boot"
+PLY_THEMES=/usr/share/plymouth/themes
+PLY_SCRIPT_SO=/usr/lib/x86_64-linux-gnu/plymouth/script.so
+BOOT_BAK=/var/backups/atomterm/boot
+
+boot_variant() { local v=${1:-}; [[ -n $v ]] || v="$(cat "$STATE" 2>/dev/null || echo full)"; valid "$v" || die "variante inválida: $v"; echo "$v"; }
+
+boot_build() {
+  local v; v="$(boot_variant "${1:-}")"
+  command -v google-chrome >/dev/null || die "preciso do google-chrome (modo headless) para desenhar a tela de boot"
+  info "Gerando a tela de boot ($v)..."
+  rm -rf "$BOOT_BUILD.new"
+  "$ROOT/bin/atomterm-plymouth" build "$v" "$BOOT_BUILD.new" >/dev/null || die "falha ao gerar a tela de boot"
+  "$ROOT/bin/atomterm-plymouth" check "$BOOT_BUILD.new" || die "a tela de boot gerada não passou na verificação"
+  rm -rf "$BOOT_BUILD"; mv "$BOOT_BUILD.new" "$BOOT_BUILD"
+  info "Tela de boot pronta em $BOOT_BUILD ($(du -sh "$BOOT_BUILD" | cut -f1)). Prévia: $ROOT/preview/boot.html?dir=$BOOT_BUILD&v=$v"
+}
+
+# script que roda como root (recebe: pasta do tema gerado e a ação). Revisado para:
+#  · conferir o initramfs sem pipe (grep -q encerrava o lsinitramfs: falso negativo por SIGPIPE)
+#  · ignorar Ctrl+C/fechar janela durante a cópia para o ESP (kernelstub sobrescreve sem temporário)
+#  · desfazer sozinho se algo falhar no meio (trap EXIT), com backup do initrd renovado e conferido
+#  · nunca seguir symlinks da pasta do usuário ao copiar como root
+boot_root_script() {
+  cat <<'ROOT'
+set -euo pipefail
+SRC=$1 ACTION=$2
+KVER=$(readlink -f /boot/initrd.img); KVER=${KVER##*/initrd.img-}   # o kernel que de fato vai bootar
+THEMES=/usr/share/plymouth/themes; DST=$THEMES/atomterm; BAK=/var/backups/atomterm/boot
+INITRD=/boot/initrd.img-$KVER
+PLY=$DST/atomterm.plymouth
+STAGE=0
+say() { printf '\e[38;2;46;155;255m[ATOMTERM boot]\e[0m %s\n' "$*"; }
+in_initrd() {   # todos os padrões precisam estar no initramfs; lista uma vez, sem pipe
+  local l p; l=$(lsinitramfs "$INITRD" 2>/dev/null) || return 2
+  for p in "$@"; do grep -qF -- "$p" <<<"$l" || return 1; done
+}
+
+undo() {   # volta ao tema anterior e regenera o initramfs
+  say "Revertendo para o tema anterior..."
+  update-alternatives --remove default.plymouth "$PLY" >/dev/null 2>&1 || true
+  if [[ -f $BAK/alternative ]] && grep -q '^Status: manual' "$BAK/alternative"; then
+    prev=$(sed -n 's/^Value: //p' "$BAK/alternative")
+    if [[ -e $prev ]]; then update-alternatives --set default.plymouth "$prev" || true; fi
+  fi
+  rm -rf "$DST" "$DST.new"
+  if ! update-initramfs -u -k "$KVER"; then
+    say "update-initramfs falhou; restaurando a cópia de segurança do initrd"
+    if [[ -f $BAK/initrd.img-$KVER ]] && cp -a "$BAK/initrd.img-$KVER" "$INITRD" && kernelstub --verbose --preserve-live-mode; then
+      say "initrd original restaurado em /boot e no ESP"
+    else
+      say "ATENÇÃO: não consegui restaurar o initrd no ESP. NÃO reinicie; rode: sudo update-initramfs -u && sudo kernelstub -v"
+      return 1
+    fi
+  fi
+}
+
+on_exit() {   # set -e abortou no meio da instalação: desfaz
+  local rc=$?; trap - EXIT
+  if (( rc != 0 && STAGE == 1 )); then STAGE=0; undo || true; fi
+  exit "$rc"
+}
+trap on_exit EXIT
+
+if [[ $ACTION == setup ]]; then
+  install -d -m 755 "$BAK"
+  if [[ ! -f $BAK/alternative ]]; then   # a escolha ORIGINAL de tema: gravada uma única vez
+    update-alternatives --query default.plymouth > "$BAK/.alt.tmp" && mv -f "$BAK/.alt.tmp" "$BAK/alternative"
+  fi
+  say "Copiando o initrd atual para $BAK (segurança; é o último que se sabe bom)"
+  cp -a "$INITRD" "$BAK/.initrd.tmp" && cmp -s "$INITRD" "$BAK/.initrd.tmp" && mv -f "$BAK/.initrd.tmp" "$BAK/initrd.img-$KVER"
+  trap '' INT HUP TERM QUIT              # daqui em diante não pode ser interrompido no meio
+  STAGE=1
+  say "Instalando o tema em $DST"
+  rm -rf "$DST.new"; install -d -m 755 "$DST.new"
+  cp -P -- "$SRC"/*.png "$SRC/atomterm.plymouth" "$SRC/atomterm.script" "$DST.new"/
+  if [[ -n $(find "$DST.new" -mindepth 1 ! -type f -print -quit) ]]; then
+    say "arquivo que não é regular (symlink?) no tema; cancelado"; exit 1
+  fi
+  chmod 644 "$DST.new"/*; chown -R root:root "$DST.new"
+  rm -rf "$DST"; mv "$DST.new" "$DST"
+  update-alternatives --install "$THEMES/default.plymouth" default.plymouth "$PLY" 100 >/dev/null
+  update-alternatives --set default.plymouth "$PLY"
+  say "Regenerando o initramfs (pode levar 1–2 minutos; não desligue o computador)..."
+  if update-initramfs -u -k "$KVER" && in_initrd 'themes/atomterm/atomterm.script' 'themes/atomterm/bg.png' 'plymouth/script.so'; then
+    STAGE=2
+    say "OK: o tema ATOMTERM está no initramfs. Reinicie para ver."
+  else
+    STAGE=0; say "A conferência do initramfs falhou."; undo || true; exit 1
+  fi
+  trap - INT HUP TERM QUIT
+elif [[ $ACTION == remove ]]; then
+  trap '' INT HUP TERM QUIT
+  undo
+  if in_initrd 'themes/atomterm/'; then say "Atenção: o initramfs ainda contém o tema ATOMTERM"; exit 1; fi
+  rm -f "$BAK"/initrd.img-* "$BAK/alternative"; rmdir "$BAK" /var/backups/atomterm 2>/dev/null || true
+  say "Tela de boot original restaurada."
+  trap - INT HUP TERM QUIT
+fi
+ROOT
+}
+
+boot_setup() {
+  local dry=0 v="" a
+  for a in "$@"; do if [[ $a == --dry-run ]]; then dry=1; else v=$a; fi; done
+  v="$(boot_variant "$v")"
+  [[ -e $PLY_SCRIPT_SO ]] || die "o módulo script do Plymouth não está instalado ($PLY_SCRIPT_SO)"
+  (( $(df -BM --output=avail /boot/efi | tail -1 | tr -dc 0-9) >= 500 )) || die "menos de 500 MB livres em /boot/efi"
+  (( $(df -BM --output=avail / | tail -1 | tr -dc 0-9) >= 1024 )) || die "menos de 1 GB livre em /"
+  boot_build "$v"
+  if (( dry )); then
+    info "--dry-run: este é o script que rodaria como root (args: $BOOT_BUILD setup):"
+    boot_root_script; return 0
+  fi
+  info "Instalando a tela de boot. O sudo vai pedir sua senha uma vez."
+  boot_root_script | sudo bash -s -- "$BOOT_BUILD" setup
+  mkdir -p "$(dirname "$BOOT_MARK")"; echo "$v" > "$BOOT_MARK"
+  info "Para testar sem reiniciar: numa TTY (Ctrl+Alt+F3) rode: atomterm boot test"
+}
+
+boot_remove() {
+  info "Restaurando a tela de boot original. O sudo vai pedir sua senha uma vez."
+  boot_root_script | sudo bash -s -- "$BOOT_BUILD" remove
+  rm -f "$BOOT_MARK"
+}
+
+boot_status() {
+  local val list k
+  val="$(update-alternatives --query default.plymouth 2>/dev/null | sed -n 's/^Value: //p')"
+  info "Tema de boot selecionado: ${val:-?}"
+  k="$(readlink -f /boot/initrd.img)"
+  list="$(lsinitramfs "$k" 2>/dev/null || true)"            # sem pipe direto: evita SIGPIPE
+  if grep -qF 'themes/atomterm/atomterm.script' <<<"$list"; then
+    info "initramfs (${k##*/}): contém o ATOMTERM ($(cat "$BOOT_MARK" 2>/dev/null || echo '?'))"
+  else
+    info "initramfs (${k##*/}): sem o ATOMTERM"
+  fi
+}
+
+boot_test() {   # mostra o splash por alguns segundos sem reiniciar (precisa de uma TTY: Ctrl+Alt+F3)
+  [[ $(tty 2>/dev/null) == /dev/tty[0-9]* ]] || die "rode numa TTY de texto (Ctrl+Alt+F3, entre com seu usuário), não no terminal gráfico"
+  [[ -f $PLY_THEMES/atomterm/atomterm.plymouth ]] || die "instale antes: atomterm boot setup"
+  sudo bash -c 'plymouthd --debug --debug-file=/tmp/atomterm-plymouth.log || exit 1
+    trap "plymouth quit" EXIT
+    plymouth show-splash
+    for p in 10 30 50 70 90; do plymouth system-update --progress=$p; sleep 1.5; done
+    plymouth display-message --text="TESTE DO ATOMTERM"; sleep 3'
+  info "Fim do teste. Log em /tmp/atomterm-plymouth.log. Volte à sessão com Ctrl+Alt+F1 (ou F2)."
+}
+
 # ---------- gestos de trackpad (independentes do tema) ----------
 GUNIT="$UNIT_DIR/atomterm-gestures.service"
 
@@ -404,6 +561,7 @@ cmd_switch() {
   backup
   apply "$1"
   info "Variante trocada para: $(scheme_name "$1")"
+  [[ -f $BOOT_MARK && $(cat "$BOOT_MARK") != "$1" ]] && info "A tela de boot continua na variante antiga; para atualizar: atomterm boot setup" || true
 }
 
 cmd_off() {
@@ -418,6 +576,7 @@ cmd_off() {
   bashrc_remove
   rm -f "$STATE"
   info "Tema DESLIGADO · configurações originais restauradas."
+  [[ -f $BOOT_MARK ]] && info "A tela de boot do ATOMTERM continua instalada; para voltar à original: atomterm boot remove" || true
   info "Abra um novo terminal para voltar ao prompt padrão."
 }
 
@@ -451,6 +610,25 @@ case ${1:-help} in
       pause)  mkdir -p "$CONF/atomterm"; touch "$CONF/atomterm/force-battery"; info "Animação congelada (atomterm anim resume para continuar)." ;;
       resume) rm -f "$CONF/atomterm/force-battery"; info "Animação liberada (continua se estiver na tomada)." ;;
       *)   die "use: atomterm anim on|off|pause|resume" ;;
+    esac ;;
+  boot)
+    case ${2:-} in
+      build)  boot_build "${3:-}" ;;
+      setup)  shift 2; boot_setup "$@" ;;
+      remove) boot_remove ;;
+      status) boot_status ;;
+      test)   boot_test ;;
+      *)      die "use: atomterm boot build|setup [variante] [--dry-run]|remove|status|test" ;;
+    esac ;;
+  font)
+    case ${2:-} in
+      mono) rm -f "$CONF/atomterm/font-sans"; is_on && python3 "$ROOT/bin/atomterm-theme" "$(<"$STATE")" "$COSMIC" >/dev/null; info "Interface em fonte monoespaçada (estilo terminal)." ;;
+      sans) mkdir -p "$CONF/atomterm"; touch "$CONF/atomterm/font-sans"
+            if is_on; then   # volta às fontes originais do tema do sistema
+              python3 "$ROOT/bin/atomterm-theme" "$(<"$STATE")" "$COSMIC" >/dev/null
+            fi
+            info "Interface com a fonte normal do sistema." ;;
+      *)    die "use: atomterm font mono|sans" ;;
     esac ;;
   login)
     case ${2:-} in
@@ -488,5 +666,5 @@ case ${1:-help} in
       off)   gestures_off ;;
       *)     die "use: atomterm gestures setup|on|off" ;;
     esac ;;
-  *)      sed -n '2,13p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

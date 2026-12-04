@@ -751,6 +751,7 @@ apply() {
   apply_chrome "$v"
   apply_firefox "$v"
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
+  python3 "$ROOT/bin/atomterm-bundle" install "$COSMIC" "$DATA/wallpapers" >/dev/null || info "Pacotes de tema para as Configurações: falha (ignorado)"
   bashrc_add
 }
 
@@ -794,6 +795,7 @@ cmd_off() {
     info "Chrome: se você instalou o tema, volte ao padrão em chrome://settings/appearance → \"Redefinir para o padrão\"."
   fi
   restore
+  python3 "$ROOT/bin/atomterm-bundle" remove "$COSMIC" || true   # pacotes ATOMTERM em Configurações → Aparência
   remove_icons_cursors
   rm -f "$DATA/nanorc"
   bashrc_remove

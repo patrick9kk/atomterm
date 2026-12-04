@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""ATOMTERM BUNDLE — instala as variantes como pacotes de tema do COSMIC.
+
+Assim elas aparecem em Configurações → Aparência ao lado de Dunes, Still Peaks etc.
+Cada variante vira com.system76.CosmicThemeBundle.atomterm-<variante>.{Package,Theme,Builder,Background}
+em ~/.config/cosmic, no mesmo formato dos pacotes do sistema (/usr/share/cosmic): o arquivo
+`base` traz a struct inteira e, como nas cópias que as Configurações fazem, cada campo também
+fica num arquivo próprio. As cores saem do próprio atomterm-theme (gerado numa pasta temporária).
+
+Uso: atomterm-bundle install <pasta ~/.config/cosmic> <pasta dos wallpapers>
+     atomterm-bundle remove  <pasta ~/.config/cosmic>
+"""
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+PREFIX = "com.system76.CosmicThemeBundle.atomterm-"
+VARIANTS = ("full", "cherenkov", "robco")
+NAMES = {"full": "ATOMTERM Completa", "cherenkov": "ATOMTERM Cherenkov", "robco": "ATOMTERM RobCo"}
+PARTS = ("Package", "Theme", "Builder", "Background")
+
+
+def put(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
+def indent(text):
+    return text.strip().replace("\n", "\n    ")
+
+
+def struct(folder):
+    fields = sorted(f for f in folder.iterdir() if f.is_file() and not f.name.startswith("."))
+    return "(\n" + "".join(f"    {f.name}: {indent(f.read_text())},\n" for f in fields) + ")"
+
+
+def background(wall):
+    return ("(\n    output: \"all\",\n"
+            f"    source: Path(\"{wall}\"),\n"
+            "    filter_by_theme: false,\n    rotation_frequency: 3600,\n    transition_duration: 800,\n"
+            "    filter_method: Lanczos,\n    scaling_mode: Zoom,\n    sampling_method: Alphanumeric,\n)")
+
+
+def install(cosmic, walls):
+    for v in VARIANTS:
+        slug = f"atomterm-{v}"
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, str(BIN / "atomterm-theme"), v, tmp], check=True,
+                           stdout=subprocess.DEVNULL)
+            theme = Path(tmp) / "com.system76.CosmicTheme.Dark" / "v2"
+            builder = Path(tmp) / "com.system76.CosmicTheme.Dark.Builder" / "v2"
+            put(theme / "name", f'"{NAMES[v]}"')
+            for part, src in (("Theme", theme), ("Builder", builder)):
+                dst = cosmic / f"{PREFIX}{v}.{part}" / "v2"
+                base = struct(src)
+                for f in src.iterdir():
+                    if not f.name.startswith("."):
+                        put(dst / f.name, f.read_text())
+                put(dst / "base", base)
+        pkg = cosmic / f"{PREFIX}{v}.Package" / "v1"
+        put(pkg / "package_id", f'"com.system76.CosmicThemeBundle.{slug}"')
+        put(pkg / "version", '"1.0.0"')
+        bg = cosmic / f"{PREFIX}{v}.Background" / "v1"
+        text = background(Path(walls) / f"atomterm-{v}.png")
+        put(bg / "base", text)
+        put(bg / "all", text)
+        put(bg / "same-on-all", "true")
+        put(bg / "backgrounds", "[]")
+        print(f"pacote {slug} instalado")
+
+
+def remove(cosmic):
+    for v in VARIANTS:
+        for part in PARTS:
+            shutil.rmtree(cosmic / f"{PREFIX}{v}.{part}", ignore_errors=True)
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) == 3 and a[0] == "install":
+        install(Path(a[1]), a[2])
+    elif len(a) == 2 and a[0] == "remove":
+        remove(Path(a[1]))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

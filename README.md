@@ -38,6 +38,9 @@ e o brilho azul da **radiação Cherenkov**.
   O clique abre um menu com **Pausar/Retomar** (congela o quadro e a CPU vai a zero) e
   **Desligar animação**, que encerra o WebKit e libera também a memória.
 
+- **Temas nas Configurações:** as três variantes aparecem em Configurações → Aparência → Tema escuro,
+  ao lado de Dunes e Still Peaks (pacotes `com.system76.CosmicThemeBundle.atomterm-*`, removidos no `off`).
+  Escolher uma ali troca só as cores da interface; para trocar tudo (terminal, ícones, VS Code...) use `atomterm switch`.
 - **Interfaces em estilo terminal:** Configurações, Arquivos, painel e diálogos do COSMIC usam fonte
   monoespaçada (Fira Mono, ou a melhor instalada) e densidade compacta. Na variante Completa o texto é
   branco-gelo (#E6EEF2, o mais legível), com destaques em azul Cherenkov. `atomterm font sans` volta à fonte normal do sistema.

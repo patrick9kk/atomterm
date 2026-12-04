@@ -814,6 +814,8 @@ apply() {
   apply_firefox "$v"
   apply_panel_button                             # antes do tema, que põe o botão no painel
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
+  # apps GTK: o COSMIC nem sempre sincroniza o tema de ícones (o off devolve o do tema restaurado)
+  [[ -e $ICONS_HOME/atomterm-icons/index.theme ]] && { gsettings set org.gnome.desktop.interface icon-theme atomterm-icons 2>/dev/null || true; }
   local w; for w in "${VARIANTS[@]}"; do wall_path "$w" >/dev/null; done   # os pacotes apontam para o wallpaper de cada variante
   python3 "$ROOT/bin/atomterm-bundle" install "$COSMIC" "$DATA/wallpapers" >/dev/null || info "Pacotes de tema para as Configurações: falha (ignorado)"
   bashrc_add
@@ -860,6 +862,12 @@ cmd_off() {
   fi
   restore
   python3 "$ROOT/bin/atomterm-bundle" remove "$COSMIC" || true   # pacotes ATOMTERM em Configurações → Aparência
+  # apps GTK: o COSMIC nem sempre ressincroniza o tema de ícones; sem isto ficariam apontando para um tema apagado
+  if [[ "$(gsettings get org.gnome.desktop.interface icon-theme 2>/dev/null)" == "'atomterm-icons'" ]]; then
+    local it; it="$(tr -d '"' < "$COSMIC/com.system76.CosmicTheme.Dark/v2/icon_theme" 2>/dev/null)"
+    if [[ -n $it && $it != atomterm-icons ]]; then gsettings set org.gnome.desktop.interface icon-theme "$it" 2>/dev/null || true
+    else gsettings reset org.gnome.desktop.interface icon-theme 2>/dev/null || true; fi
+  fi
   remove_icons_cursors
   rm -f "$DATA/nanorc"
   remove_panel_button

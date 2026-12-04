@@ -1,28 +1,35 @@
 #!/usr/bin/env python3
-"""ATOMTERM ICONS — tema de ícones que herda o Cosmic e recolore pastas e lugares.
+"""ATOMTERM ICONS — tema de ícones desenhado por código no estilo de monitor vetorial.
 
-Os ícones coloridos de lugares do Cosmic (pastas, pasta pessoal, lixeira, área de trabalho...)
-são gradientes cinza; aqui cada cinza vira um tom da rampa da variante (azul Cherenkov ou
-verde fósforo). O branco dos emblemas e as cores que não são cinza ficam como estão.
-Os ícones simbólicos não precisam disso: o COSMIC já os pinta com a cor do tema.
+Duas camadas, a de cima vence:
+  1. reserva: os ícones coloridos do Cosmic (lugares, tipos de arquivo, dispositivos, apps,
+     categorias, estados) com cada cinza trocado por um tom da rampa da variante;
+  2. desenhos próprios (pastas, tipos de arquivo comuns, dispositivos, apps do COSMIC):
+     contorno de fósforo com halo, miolo escuro translúcido, cantos chanfrados e glifo
+     interno simples. Cada desenho cobre vários nomes freedesktop por links simbólicos.
+Os ícones simbólicos não são tocados: o COSMIC já os pinta com a cor do tema.
 
 Uso: atomterm-icons <full|cherenkov|robco> <pasta de saída>
 """
 import colorsys
+import math
+import os
 import re
 import sys
 from pathlib import Path
+from string import Template
 
 SRC = Path("/usr/share/icons/Cosmic/scalable")
-CONTEXTS = {"places": "Places"}
+CONTEXTS = {"places": "Places", "mimetypes": "MimeTypes", "devices": "Devices",
+            "apps": "Applications", "categories": "Categories", "status": "Status"}
 
-VARIANTS = {   # tom escuro (aba da pasta), tom claro (frente da pasta)
+# ------------------------------------------------------------------ camada 1: recoloração
+RAMP = {   # tom escuro, tom claro da rampa que substitui os cinzas do Cosmic
     "full":      ((10, 52, 98), (72, 178, 255)),
     "cherenkov": ((8, 44, 96), (110, 200, 255)),
     "robco":     ((10, 70, 30), (72, 232, 122)),
 }
 L_DARK, L_LIGHT = 0.25, 0.65          # luminância dos cinzas do Cosmic que viram as pontas da rampa
-
 HEX = re.compile(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 
 
@@ -37,27 +44,915 @@ def recolor(hexv, dark, light):
     return "#" + "".join(f"{round(d + (l - d) * f):02X}" for d, l in zip(dark, light))
 
 
+# ------------------------------------------------------------------ camada 2: desenhos
+PALETTES = {   # L contorno, G glifo, A realce, D detalhe fino, C miolo
+    "full":      dict(L="#4FB4FF", G="#3DFF7A", A="#FFB000", D="#2D7DB8", C="#04121C"),
+    "cherenkov": dict(L="#7FD4FF", G="#7FD4FF", A="#E2F6FF", D="#2E9BFF", C="#020A18"),
+    "robco":     dict(L="#3DFF7A", G="#3DFF7A", A="#C4FFD6", D="#1F9E52", C="#04140A"),
+}
+W = 4          # traço do contorno: 4 unidades = 1 px em 16 px
+GW = 3.5       # traço dos glifos
+
+
+def n(v):
+    return f"{v:g}"
+
+
+def P(*pts, z=False):
+    """Polilinha: P((x, y), ...)."""
+    d = "M" + "L".join(f"{n(x)} {n(y)}" for x, y in pts)
+    return d + ("Z" if z else "")
+
+
+def R(x0, y0, x1, y1, c=0):
+    """Retângulo chanfrado; c = chanfro único ou (sup-esq, sup-dir, inf-dir, inf-esq)."""
+    a, b, cc, d = c if isinstance(c, tuple) else (c,) * 4
+    pts = [(x0, y0 + a), (x0 + a, y0), (x1 - b, y0), (x1, y0 + b),
+           (x1, y1 - cc), (x1 - cc, y1), (x0 + d, y1), (x0, y1 - d)]
+    out = []
+    for p in pts:                       # tira vértices repetidos quando o chanfro é zero
+        if not out or out[-1] != p:
+            out.append(p)
+    if out[0] == out[-1]:
+        out.pop()
+    return P(*out, z=True)
+
+
+def O(cx, cy, r):
+    return (f"M{n(cx - r)} {n(cy)}a{n(r)} {n(r)} 0 1 0 {n(2 * r)} 0"
+            f"a{n(r)} {n(r)} 0 1 0 {n(-2 * r)} 0Z")
+
+
+def ARC(cx, cy, r, a0, a1):
+    """Arco de a0 a a1 graus (0 = direita, 90 = baixo), sentido horário."""
+    x0, y0 = cx + r * math.cos(math.radians(a0)), cy + r * math.sin(math.radians(a0))
+    x1, y1 = cx + r * math.cos(math.radians(a1)), cy + r * math.sin(math.radians(a1))
+    large = 1 if (a1 - a0) % 360 > 180 else 0
+    return f"M{x0:.2f} {y0:.2f}A{n(r)} {n(r)} 0 {large} 1 {x1:.2f} {y1:.2f}"
+
+
+# fonte de traço para as plaquetas de engenharia (grade 4 x 6)
+FONT = {
+    "A": [[(0, 6), (0, 2), (2, 0), (4, 2), (4, 6)], [(0, 4), (4, 4)]],
+    "B": [[(0, 0), (3, 0), (4, 1), (4, 2), (3, 3), (4, 4), (4, 5), (3, 6), (0, 6), (0, 0)], [(0, 3), (3, 3)]],
+    "C": [[(4, 0), (0, 0), (0, 6), (4, 6)]],
+    "D": [[(0, 0), (3, 0), (4, 1), (4, 5), (3, 6), (0, 6), (0, 0)]],
+    "E": [[(4, 0), (0, 0), (0, 6), (4, 6)], [(0, 3), (3, 3)]],
+    "F": [[(4, 0), (0, 0), (0, 6)], [(0, 3), (3, 3)]],
+    "H": [[(0, 0), (0, 6)], [(4, 0), (4, 6)], [(0, 3), (4, 3)]],
+    "J": [[(4, 0), (4, 6), (0, 6), (0, 4)]],
+    "L": [[(0, 0), (0, 6), (4, 6)]],
+    "M": [[(0, 6), (0, 0), (2, 2), (4, 0), (4, 6)]],
+    "N": [[(0, 6), (0, 0), (4, 6), (4, 0)]],
+    "O": [[(0, 0), (4, 0), (4, 6), (0, 6), (0, 0)]],
+    "P": [[(0, 6), (0, 0), (4, 0), (4, 3), (0, 3)]],
+    "S": [[(4, 0), (0, 0), (0, 3), (4, 3), (4, 6), (0, 6)]],
+    "T": [[(0, 0), (4, 0)], [(2, 0), (2, 6)]],
+    "V": [[(0, 0), (2, 6), (4, 0)]],
+    "Y": [[(0, 0), (2, 3), (4, 0)], [(2, 3), (2, 6)]],
+    "-": [[(0.5, 3), (3.5, 3)]],
+    "0": [[(0, 0), (4, 0), (4, 6), (0, 6), (0, 0)], [(4, 0), (0, 6)]],
+    "1": [[(1, 1), (2, 0), (2, 6)], [(1, 6), (3, 6)]],
+    "2": [[(0, 0), (4, 0), (4, 3), (0, 3), (0, 6), (4, 6)]],
+    "3": [[(0, 0), (4, 0), (4, 6), (0, 6)], [(1, 3), (4, 3)]],
+    "4": [[(0, 0), (0, 3), (4, 3)], [(4, 0), (4, 6)]],
+    "5": [[(4, 0), (0, 0), (0, 3), (4, 3), (4, 6), (0, 6)]],
+    "6": [[(4, 0), (0, 0), (0, 6), (4, 6), (4, 3), (0, 3)]],
+    "7": [[(0, 0), (4, 0), (4, 6)]],
+    "8": [[(0, 0), (4, 0), (4, 6), (0, 6), (0, 0)], [(0, 3), (4, 3)]],
+    "9": [[(4, 3), (0, 3), (0, 0), (4, 0), (4, 6), (0, 6)]],
+}
+
+
+class Icon:
+    """Coleta camadas: halo (desfocado), fio escuro, miolo e traços de fósforo."""
+
+    def __init__(self):
+        self.glow, self.body, self.t = [], [], ""
+
+    def at(self, dx, dy, s=1):
+        ic = self
+
+        class Ctx:
+            def __enter__(self):
+                ic.t = f' transform="translate({n(dx)} {n(dy)}){"" if s == 1 else f" scale({n(s)})"}"'
+
+            def __exit__(self, *a):
+                ic.t = ""
+        return Ctx()
+
+    def sil(self, d, c="L", w=W, tint=0.0, fill="C", op=0.9):
+        """Silhueta: miolo escuro translúcido + contorno de fósforo com halo."""
+        t = self.t
+        self.glow.append(f'<path d="{d}" stroke="${c}" stroke-width="{n(w + 2)}"{t}/>')
+        self.body.append(f'<path d="{d}" fill="none" stroke="$C" stroke-opacity=".8" '
+                         f'stroke-width="{n(w + 3)}"{t}/>')
+        self.body.append(f'<path d="{d}" fill="${fill}" fill-opacity="{n(op)}"{t}/>')
+        if tint:
+            self.body.append(f'<path d="{d}" fill="${c}" fill-opacity="{n(tint)}"{t}/>')
+        self.body.append(f'<path d="{d}" fill="none" stroke="${c}" stroke-width="{n(w)}"{t}/>')
+
+    def ln(self, d, c="G", w=GW, op=1, glow=True, cap="butt", edge=False, dash=None):
+        t = self.t
+        extra = (f' stroke-linecap="{cap}"' if cap != "butt" else "") + (
+            f' stroke-dasharray="{dash}"' if dash else "")
+        if glow:
+            self.glow.append(f'<path d="{d}" stroke="${c}" stroke-width="{n(w + 2)}"{extra}{t}/>')
+        if edge:
+            self.body.append(f'<path d="{d}" fill="none" stroke="$C" stroke-opacity=".8" '
+                             f'stroke-width="{n(w + 3)}"{extra}{t}/>')
+        o = "" if op == 1 else f' stroke-opacity="{n(op)}"'
+        self.body.append(f'<path d="{d}" fill="none" stroke="${c}" stroke-width="{n(w)}"{o}{extra}{t}/>')
+
+    def fl(self, d, c="G", op=1, glow=True):
+        t = self.t
+        if glow:
+            self.glow.append(f'<path d="{d}" fill="${c}" stroke="none"{t}/>')
+        o = "" if op == 1 else f' fill-opacity="{n(op)}"'
+        self.body.append(f'<path d="{d}" fill="${c}"{o}{t}/>')
+
+    def fine(self, d, c="D", w=1.5, op=0.9):
+        self.ln(d, c=c, w=w, op=op, glow=False)
+
+    def text(self, s, x, y, k=1.0, c="D", w=1.25, op=0.9, adv=5.5):
+        """Escreve com a fonte de traço; (x, y) = canto superior esquerdo; k = escala."""
+        parts = []
+        for i, ch in enumerate(s):
+            for stroke in FONT.get(ch, []):
+                parts.append(P(*[(round(x + (i * adv + px) * k, 2), round(y + py * k, 2))
+                                 for px, py in stroke]))
+        if parts:
+            self.ln("".join(parts), c=c, w=w, op=op, glow=False)
+
+    def corners(self, x0, y0, x1, y1, m=3, c="D", w=1.25, op=0.8):
+        """Marcas de canto de prancha técnica."""
+        self.fine(P((x0, y0 + m), (x0, y0), (x0 + m, y0)) + P((x1 - m, y0), (x1, y0), (x1, y0 + m))
+                  + P((x1, y1 - m), (x1, y1), (x1 - m, y1)) + P((x0 + m, y1), (x0, y1), (x0, y1 - m)),
+                  c=c, w=w, op=op)
+
+    def svg(self, pal):
+        s = ('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+             '<defs><filter id="h" x="-20%" y="-20%" width="140%" height="140%">'
+             '<feGaussianBlur stdDeviation="2"/></filter></defs>'
+             '<g filter="url(#h)" opacity=".5" fill="none" stroke-linejoin="miter">'
+             + "".join(self.glow) + '</g><g stroke-linejoin="miter">' + "".join(self.body) + "</g></svg>\n")
+        return Template(s).substitute(pal)
+
+
+# ---------------------------------------------------------------- bases
+FOLDER_BACK = "M6 13L9 10H24L28 14H55L58 17V51L55 54H9L6 51Z"
+FOLDER_FRONT = "M6 25L9 22H55L58 25V51L55 54H9L6 51Z"
+SHEET = "M14 9L17 6H40L50 16V55L47 58H17L14 55Z"
+PLATE = R(5, 5, 59, 59, 7)
+
+
+def folder(ic, tag=None, open_=False):
+    ic.sil(FOLDER_BACK)
+    if open_:
+        ic.fine(R(13, 15, 47, 30, 1), c="G", w=1.5, op=0.8)      # papel saindo
+        ic.sil("M14 25L17 22H61L54 51L51 54H9L6 51Z", tint=0.10)
+    else:
+        ic.sil(FOLDER_FRONT, tint=0.10)
+    ic.fl(R(11, 11, 17, 13), c="A", glow=False)                  # índice âmbar na aba
+    if tag and not open_:                     # plaqueta miúda na aba (só aparece de 48 px para cima)
+        ic.text(tag, 39, 17, k=0.42, w=1, adv=5.4, op=0.7)
+
+
+def sheet(ic, band=None, band_c="D"):
+    ic.sil(SHEET)
+    ic.fl("M40 6V16H50Z", c="L", op=0.35, glow=False)
+    ic.ln("M40 6V16H50", c="L", w=2.5, glow=False)
+    if band:
+        solid = band_c == "A"
+        ic.fl(R(14, 44, 50, 54), c=band_c, op=0.9 if solid else 0.45, glow=False)
+        k, adv = 0.9, 5.6
+        wdt = (len(band) - 1) * adv * k + 4 * k
+        ic.text(band, round(32 - wdt / 2, 2), 46.3, k=k, c="C" if solid else "G", w=1.75, op=1, adv=adv)
+
+
+def plate(ic, tag):
+    ic.sil(PLATE, w=3, tint=0.06)
+    ic.corners(9, 9, 55, 55, m=3)
+    ic.text(tag, 10, 51.5, k=0.5, adv=5.4)
+
+
+# ---------------------------------------------------------------- glifos (centro em 0,0)
+def g_lines(ic, n_=3, last=0.55):
+    ys = [-8, 0, 8] if n_ == 3 else [-12, -4, 4, 12]
+    for i, y in enumerate(ys):
+        x1 = 11 if i < len(ys) - 1 else -11 + 22 * last
+        ic.ln(P((-11, y), (x1, y)))
+
+
+def g_download(ic):
+    ic.ln("M0 -11V4")
+    ic.ln(P((-7, -3), (0, 4), (7, -3)))
+    ic.ln("M-10 10H10", c="A", w=3)
+
+
+def g_note(ic):
+    ic.ln("M5 -11V6")
+    ic.fl(P((5, -11), (12, -7), (12, -3), (5, -6), z=True))
+    ic.fl(O(0, 6, 5))
+
+
+def g_mountain(ic):
+    ic.ln(P((-12, 9), (-4, -1), (2, 5), (6, 1), (12, 9)), w=3.5)
+    ic.fl(O(5, -7, 3.5), c="A")
+
+
+def g_play(ic):
+    ic.fl(P((-6, -10), (10, 0), (-6, 10), z=True), op=0.3, glow=False)
+    ic.ln(P((-6, -10), (10, 0), (-6, 10), z=True), w=3.5)
+
+
+def g_share(ic):
+    ic.ln(P((-6, 0), (7, -7)) + P((-6, 0), (7, 7)), w=2.5)
+    for x, y in ((-7, 0), (7, -7), (7, 7)):
+        ic.fl(O(x, y, 4.5))
+
+
+def g_setsquare(ic):
+    ic.ln(P((-10, 10), (-10, -10), (10, 10), z=True), w=3.5)
+    ic.fine(P((-5, 5), (-5, 0), (0, 5), z=True), c="G", w=1.5)
+    ic.fine("M-10 -5H-7M-10 0H-6M-10 5H-7", c="A", w=1.5, op=1)
+
+
+def g_globe(ic):
+    ic.ln(O(0, 0, 10.5), w=3)
+    ic.ln("M0 -10.5C-6.5 -5 -6.5 5 0 10.5M0 -10.5C6.5 -5 6.5 5 0 10.5M-10.5 0H10.5", w=2)
+
+
+def g_clock(ic):
+    ic.ln(O(0, 0, 10.5), w=3)
+    ic.ln(P((0, -6), (0, 0), (5, 4)), w=3, c="A")
+
+
+def g_house(ic):
+    ic.ln(P((-12, 1), (0, -10), (12, 1)), w=4)
+    ic.ln(P((-7, -3), (-7, 10), (7, 10), (7, -3)), w=3.5)
+    ic.fl(R(-2, 3, 2, 10), c="A")
+
+
+def g_screen(ic):
+    ic.ln(R(-11, -9, 11, 5, 2), w=3.5)
+    ic.ln("M0 5V9M-6 10H6", w=3)
+
+
+def g_wave(ic, amp=10):
+    ic.ln(f"M-14 0Q-7 {-amp * 2} 0 0T14 0", w=3.5)
+
+
+def g_code(ic):
+    ic.ln(P((-6, -9), (-13, 0), (-6, 9)))
+    ic.ln(P((6, -9), (13, 0), (6, 9)))
+    ic.ln("M3 -11L-3 11", c="A", w=3)
+
+
+def g_braces(ic):
+    for s in (-1, 1):
+        ic.ln(P((s * 5, -11), (s * 9, -11), (s * 9, -3), (s * 12, 0), (s * 9, 3), (s * 9, 11), (s * 5, 11)), w=3)
+    ic.fl(R(-2, -2, 2, 2), c="A")
+
+
+def g_prompt(ic):
+    ic.ln(P((-11, -8), (-3, 0), (-11, 8)), w=4)
+    ic.ln("M1 8H12", c="A", w=4)
+
+
+def g_office_doc(ic):
+    ic.fl(R(-12, -14, 0, -6), c="A")
+    for y, x1 in ((0, 12), (8, 12), (16, 2)):
+        ic.ln(P((-12, y), (x1, y)), w=4)
+
+
+def g_table(ic):
+    ic.fl(R(-12, -12, 12, -4), op=0.35, glow=False)
+    ic.ln(R(-12, -12, 12, 12), w=3)
+    ic.ln("M-4 -12V12M4 -12V12M-12 -4H12M-12 4H12", w=2.5)
+
+
+def g_slides(ic):
+    ic.ln(R(-13, -12, 13, 6, 1), w=3)
+    ic.ln("M0 6V9M-6 14L0 9L6 14", w=2.5)
+    ic.fl(R(-8, -2, -4, 2))
+    ic.fl(R(-2, -6, 2, 2))
+    ic.fl(R(4, -9, 8, 2), c="A")
+
+
+def g_film(ic):
+    ic.ln("M-11 -13V13M11 -13V13", c="L", w=2)
+    for y in (-10, -4, 2, 8):
+        ic.fl(R(-15, y, -12, y + 3), c="L", glow=False)
+        ic.fl(R(12, y, 15, y + 3), c="L", glow=False)
+    ic.fl(P((-5, -7), (7, 0), (-5, 7), z=True), op=0.35, glow=False)
+    ic.ln(P((-5, -7), (7, 0), (-5, 7), z=True), w=3)
+
+
+def g_font(ic):
+    ic.ln(P((-11, 12), (0, -12), (11, 12)), w=4)
+    ic.ln("M-6 4H6", c="A", w=3.5)
+
+
+def g_cog(ic, r_out=10, r_in=7, teeth=8, hole=3.5, c="G", w=3):
+    pts = []
+    for i in range(teeth):
+        a = 2 * math.pi * i / teeth
+        da = math.pi / teeth * 0.55
+        for ang, r in ((a - da * 1.5, r_in), (a - da, r_out), (a + da, r_out), (a + da * 1.5, r_in)):
+            pts.append((round(r * math.cos(ang), 2), round(r * math.sin(ang), 2)))
+    ic.ln(P(*pts, z=True), c=c, w=w)
+    if hole:
+        ic.ln(O(0, 0, hole), c="A", w=2.5)
+
+
+def g_trefoil(ic, r0=3.5, r1=12, c="A"):
+    """Trevo estilizado: três lâminas de pontas retas e um núcleo."""
+    for k in range(3):
+        a = -90 + 120 * k
+        a0, a1 = math.radians(a - 30), math.radians(a + 30)
+        pts = [(r0 * math.cos(a0), r0 * math.sin(a0)), (r1 * math.cos(a0), r1 * math.sin(a0)),
+               (r1 * math.cos(a1), r1 * math.sin(a1)), (r0 * math.cos(a1), r0 * math.sin(a1))]
+        ic.fl(P(*[(round(x, 2), round(y, 2)) for x, y in pts], z=True), c=c)
+    ic.fl(O(0, 0, 2.2), c=c)
+
+
+# ---------------------------------------------------------------- desenhos
+D = {}       # nome principal -> (contexto, função, [aliases])
+
+
+def icon(ctx, *aliases):
+    def deco(f):
+        D[f.__name__.replace("_", "-")] = (ctx, f, list(aliases))
+        return f
+    return deco
+
+
+def _folder_with(glyph, tag):
+    def f(ic):
+        folder(ic, tag)
+        with ic.at(32, 38):
+            glyph(ic)
+    return f
+
+
+# --- lugares
+def folder_plain(ic):
+    folder(ic, "AT-01")
+
+
+D["folder"] = ("places", folder_plain, ["inode-directory", "folder-black", "folder-blue", "stock_folder",
+                                         "folder_color_blue", "folder-drag-accept"])
+
+
+@icon("places")
+def folder_open(ic):
+    folder(ic, open_=True)
+
+
+def _reg(name, glyph, tag, *aliases):
+    D[name] = ("places", _folder_with(glyph, tag), list(aliases))
+
+
+_reg("folder-documents", lambda ic: g_lines(ic), "AT-02")
+_reg("folder-download", g_download, "AT-03", "folder-downloads")
+_reg("folder-music", g_note, "AT-04")
+_reg("folder-pictures", g_mountain, "AT-05")
+_reg("folder-videos", g_play, "AT-06")
+_reg("folder-publicshare", g_share, "AT-07", "folder-public")
+_reg("folder-templates", g_setsquare, "AT-08")
+_reg("folder-remote", g_globe, "AT-09")
+_reg("folder-recent", g_clock, "AT-10", "document-open-recent")
+_reg("user-home", g_house, "AT-00", "folder-home")
+_reg("user-desktop", g_screen, "AT-11", "folder-desktop")
+
+
+@icon("places")
+def user_trash(ic, full=False):
+    if full:
+        ic.sil(P((17, 16), (21, 4), (31, 9), (37, 2), (46, 10), (47, 16)), c="G", w=2.5)
+        ic.fine("M25 9L28 14M38 7L36 14", c="G", w=1.5)
+    ic.sil(P((14, 18), (50, 18), (47, 55), (44, 58), (20, 58), (17, 55), z=True))
+    ic.ln("M26 26V50M38 26V50", w=4)
+    ic.sil(R(9, 13, 55, 19, 1), w=3)
+    ic.ln(P((25, 13), (25, 8), (39, 8), (39, 13)), c="L", w=3)
+    ic.fl(R(28, 52, 36, 54), c="A", glow=False)
+
+
+@icon("places")
+def user_trash_full(ic):
+    user_trash(ic, full=True)
+
+
+@icon("places", "bookmark-missing", "user-bookmark")
+def user_bookmarks(ic):
+    ic.sil(P((18, 9), (21, 6), (43, 6), (46, 9), (46, 58), (32, 46), (18, 58), z=True))
+    pts = []
+    for i in range(10):
+        r = 9 if i % 2 == 0 else 3.8
+        a = math.radians(-90 + 36 * i)
+        pts.append((round(32 + r * math.cos(a), 2), round(25 + r * math.sin(a), 2)))
+    ic.fl(P(*pts, z=True), c="A")
+
+
+@icon("places")
+def network_server(ic):
+    ic.sil(R(12, 6, 52, 58, 3))
+    for y0 in (6, 23, 40):
+        if y0 > 6:
+            ic.ln(f"M12 {y0}H52", c="L", w=3)
+        ic.ln(f"M28 {y0 + 8.5}H46", w=3)
+        ic.fl(R(17, y0 + 6.5, 21, y0 + 10.5), c="A" if y0 == 6 else "G")
+    ic.fine("M28 54H46", c="D")
+
+
+@icon("places")
+def network_workgroup(ic):
+    ic.ln("M32 20V32M13 42V32H51V42", w=3, edge=True)
+    ic.sil(R(22, 4, 42, 20, 2))
+    ic.sil(R(4, 42, 22, 58, 2))
+    ic.sil(R(42, 42, 60, 58, 2))
+    ic.fl(R(29, 10, 35, 14), c="A")
+    ic.fl(R(10, 48, 16, 52))
+    ic.fl(R(48, 48, 54, 52))
+
+
+# --- tipos de arquivo
+def _sheet_with(glyph, band=None, band_c="D", cy=None, cx=32):
+    def f(ic):
+        sheet(ic, band, band_c)
+        with ic.at(cx, cy if cy is not None else (26 if band else 34)):
+            glyph(ic)
+    return f
+
+
+def _mime(name, f, *aliases):
+    D[name] = ("mimetypes", f, list(aliases))
+
+
+_mime("text-x-generic", _sheet_with(lambda ic: g_lines(ic, 4)),
+      "text-plain", "text-x-plain", "text", "text-x-readme", "text-x-log", "text-markdown",
+      "text-x-markdown", "text-x-generic-template", "application-x-zerosize", "unknown",
+      "application-octet-stream", "text-x-preview")
+_mime("text-x-script", _sheet_with(g_prompt),
+      "application-x-shellscript", "text-x-sh", "application-x-executable-script", "text-x-makefile",
+      "text-x-dockerfile", "text-x-just", "application-x-awk", "text-x-cmake")
+_mime("text-x-python", _sheet_with(g_code, "PY"),
+      "application-x-python", "text-x-python3", "application-x-python-bytecode")
+_mime("text-html", _sheet_with(g_globe, "HTML"),
+      "text-x-html", "application-xhtml+xml", "html", "text-htmlh", "text-xml", "text-x-xml",
+      "application-xml")
+_mime("text-x-source", _sheet_with(g_code),
+      "text-x-csrc", "text-x-c", "text-x-c++", "text-x-c++src", "text-x-chdr", "text-x-cheader",
+      "text-x-c#", "text-x-rust", "text-rust", "text-x-rs", "application-x-rs", "application-x-rust",
+      "text-x-go", "text-x-java", "text-x-java-source", "application-x-java", "text-x-javascript",
+      "application-javascript", "text-x-kotlin", "text-x-lua", "text-x-perl", "text-x-ruby",
+      "application-x-ruby", "text-x-haskell", "text-x-php", "application-x-php", "text-x-css",
+      "text-css", "text-x-r", "text-x-R", "text-r", "text-x-r-source", "text-x-godot", "text-x-ron")
+_mime("application-json", _sheet_with(g_braces), "text-x-json", "application-x-yaml", "text-x-yaml",
+      "application-toml", "text-x-toml")
+_mime("application-pdf", _sheet_with(lambda ic: g_lines(ic, 3), "PDF", band_c="A"),
+      "application-x-pdf", "application-epub+zip", "application-x-epub", "application-x-ebook")
+_mime("x-office-document", _sheet_with(g_office_doc),
+      "office-document", "application-msword", "application-vnd.oasis.opendocument.text",
+      "application-vnd.openxmlformats-officedocument.wordprocessingml.document", "application-rtf",
+      "x-office-document-template")
+_mime("x-office-spreadsheet", _sheet_with(g_table, cx=30),
+      "application-vnd.ms-excel", "application-vnd.oasis.opendocument.spreadsheet",
+      "application-vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text-csv", "text-x-csv",
+      "x-office-spreadsheet-template")
+_mime("x-office-presentation", _sheet_with(g_slides),
+      "application-vnd.ms-powerpoint", "application-vnd.oasis.opendocument.presentation",
+      "application-vnd.openxmlformats-officedocument.presentationml.presentation",
+      "x-office-presentation-template")
+_mime("image-x-generic", _sheet_with(g_mountain),
+      "image-png", "image-jpeg", "image-gif", "image-webp", "image-bmp", "image-tiff", "image-svg+xml",
+      "image-x-xcf", "image-x-generic-template")
+_mime("audio-x-generic", _sheet_with(g_wave),
+      "audio-mpeg", "audio-x-mpeg", "audio-x-mp3", "audio-mp4", "audio-flac", "audio-x-flac",
+      "audio-x-vorbis+ogg", "audio-ogg", "audio-x-wav", "audio-x-aiff", "audio-x-generic-template",
+      "application-ogg")
+_mime("video-x-generic", _sheet_with(g_film),
+      "video-mp4", "video-x-matroska", "application-x-matroska", "video-webm", "video-x-msvideo",
+      "video-quicktime", "video-mpeg", "video-x-ogm+ogg", "video-x-theora+ogg", "media-video",
+      "video-x-generic-template")
+_mime("font-x-generic", _sheet_with(g_font),
+      "font-ttf", "font-otf", "application-x-font-ttf", "application-x-font-otf", "font-woff",
+      "font-woff2", "application-vnd.ms-fontobject")
+
+
+@icon("mimetypes", "application-x-archive", "application-zip", "application-x-zip",
+      "application-x-compressed-tar", "application-x-tar", "application-x-gzip", "application-gzip",
+      "application-x-bzip", "application-x-bzip-compressed-tar", "application-x-xz",
+      "application-x-xz-compressed-tar", "application-x-7z-compressed", "application-x-rar",
+      "application-vnd.rar", "application-x-zstd-compressed-tar", "application-zstd", "package",
+      "package-x-zip", "package-x-tar", "package-x-gzip", "package-x-xz", "package-x-7zip",
+      "package-x-rar", "package-x-bzip", "application-x-lzma-compressed-tar", "application-archive",
+      "application-x-cpio", "application-x-rpm", "package-x-rpm")
+def package_x_generic(ic, zipper=True):
+    ic.sil(P((8, 22), (14, 10), (50, 10), (56, 22), z=True), tint=0.10)
+    ic.sil(R(8, 22, 56, 58, (0, 0, 3, 3)))
+    if zipper:
+        ic.fl(R(28, 10, 36, 58), c="G", op=0.18, glow=False)
+        ic.ln("M28 10V58M36 10V58", c="G", w=2)
+        for i, y in enumerate(range(27, 54, 5)):
+            x0 = 29 if i % 2 == 0 else 32
+            ic.ln(f"M{x0} {y}H{x0 + 3}", c="A", w=2.5, glow=False)
+    ic.fine("M12 52H20M12 48H18", c="D")
+
+
+@icon("mimetypes", "package-x-deb", "application-vnd.debian.binary-package", "deb", "package-gdebi",
+      "gnome-package", "application-x-flatpak", "text-x-flatpak", "application-vnd.flatpak",
+      "application-vnd.flatpak.ref", "application-vnd.snap", "application-x-appimage",
+      "application-vnd.appimage")
+def application_x_deb(ic):
+    package_x_generic(ic, zipper=False)
+    ic.ln("M8 22H56", c="L", w=3)
+    with ic.at(32, 40):
+        g_download(ic)
+
+
+@icon("mimetypes", "application-x-sharedlib", "application-x-object", "application-x-firmware",
+      "binary", "exec", "application-x-ms-dos-executable", "application-x-msdownload",
+      "application-x-elf", "application-x-pie-executable", "application-vnd.microsoft.portable-executable")
+def application_x_executable(ic):
+    for k in (21, 32, 43):
+        ic.ln(f"M{k} 4V12M{k} 52V60M4 {k}H12M52 {k}H60", c="L", w=3)
+    ic.sil(R(12, 12, 52, 52, 4), tint=0.05)
+    ic.fine(R(17, 17, 47, 47, 2), c="D")
+    ic.fl(P((26, 22), (42, 32), (26, 42), z=True), c="G")
+    ic.fl(O(19.5, 19.5, 1.5), c="A", glow=False)
+
+
+@icon("mimetypes", "application-x-desktop", "extension", "libpeas-plugin", "application-x-plugin",
+      "application-x-theme")
+def application_x_addon(ic):
+    d = "M8 21L11 18H22A7 7 0 1 1 36 18H47L50 21V30A7 7 0 1 1 50 44V55L47 58H11L8 55Z"
+    ic.sil(d, tint=0.06)
+    ic.ln("M21 38H37M29 30V46", w=4)
+
+
+# --- dispositivos
+def _dev(name, *aliases):
+    def deco(f):
+        D[name] = ("devices", f, list(aliases))
+        return f
+    return deco
+
+
+@_dev("computer", "video-display", "computer-laptop", "cs-screen", "preferences-desktop-display",
+      "display", "monitor")
+def d_computer(ic):
+    ic.sil(R(4, 8, 60, 46, 3))
+    ic.fine(R(9, 13, 55, 41, 1), c="D")
+    with ic.at(32, 27):
+        g_wave(ic, amp=6)
+    ic.ln("M27 46L25 52H39L37 46", c="L", w=3)
+    ic.sil(R(16, 52, 48, 58, 2), w=3)
+    ic.fl(R(50, 42.5, 54, 44.5), c="A", glow=False)
+
+
+@_dev("drive-harddisk", "drive-harddisk-system", "drive-harddisk-usb", "drive-harddisk-ieee1394",
+      "drive-harddisk-firewire", "harddrive", "drive-multidisk", "disks", "drive-harddisk-root")
+def d_hdd(ic):
+    ic.sil(P((6, 26), (12, 16), (52, 16), (58, 26), z=True), tint=0.12)
+    ic.sil(R(6, 26, 58, 48, (0, 0, 3, 3)))
+    ic.ln("M12 37H36", w=3.5)
+    ic.fl(R(46, 35, 51, 39), c="A")
+    for x, y in ((10, 30), (54, 30), (10, 44), (54, 44)):
+        ic.fl(O(x, y, 1.2), c="D", glow=False)
+    ic.fine("M18 21H46", c="D")
+
+
+@_dev("drive-harddisk-solidstate", "drive-harddisk-nvme", "drive-nvme", "drive-ssd",
+      "drive-harddisk-ssd")
+def d_ssd(ic):
+    ic.sil(R(4, 16, 60, 48, 2))
+    for x in range(10, 52, 4):
+        ic.fine(f"M{x} 44V48", c="A", w=2, op=0.9)
+    ic.sil(R(10, 21, 28, 39, 1), c="G", w=2.5, tint=0.15)
+    ic.sil(R(32, 21, 50, 39, 1), c="G", w=2.5, tint=0.15)
+    ic.fl(O(55, 32, 2.5), c="L", glow=False)
+    ic.fine("M14 26H24M36 26H46", c="G", w=1.25, op=0.7)
+
+
+@_dev("drive-removable-media", "media-removable", "drive-removable-media-usb", "media-flash",
+      "removable-media", "gnome-dev-media-sdmmc", "drive-removable-media-firewire",
+      "unity-fallback-mount-helper")
+def d_usb(ic):
+    ic.sil(R(24, 4, 40, 20, 1), w=3)
+    ic.fl(R(28, 9, 31, 13), c="G")
+    ic.fl(R(33, 9, 36, 13), c="G")
+    ic.sil(R(19, 20, 45, 60, (1, 1, 5, 5)))
+    ic.fine("M25 30H39M25 34H35", c="D")
+    ic.fl(R(30, 46, 34, 50), c="A")
+
+
+@_dev("media-optical", "drive-optical", "drive-cdrom", "media-cdrom", "media-cdr", "media-cdrw",
+      "media-dvd", "media-dvdrw", "media-optical-cd", "media-optical-dvd", "media-optical-bd",
+      "media-optical-cd-audio", "media-cdrom-audio", "media-optical-video", "media-optical-dvd-video",
+      "media-optical-cd-video", "application-x-cd-image", "media-optical-copy")
+def d_optical(ic):
+    ic.sil(O(32, 32, 27))
+    ic.fine(O(32, 32, 21), c="D")
+    ic.fine(O(32, 32, 15), c="D")
+    ic.ln(ARC(32, 32, 21, -100, -20), c="G", w=3)
+    ic.ln(ARC(32, 32, 21, 80, 160), c="G", w=3, op=0.6)
+    ic.ln(O(32, 32, 7.5), c="L", w=3)
+    ic.fl(O(32, 32, 3), c="A", glow=False)
+
+
+@_dev("input-mouse", "cs-mouse", "preferences-desktop-mouse")
+def d_mouse(ic):
+    ic.sil(P((18, 14), (26, 5), (38, 5), (46, 14), (46, 46), (36, 59), (28, 59), (18, 46), z=True))
+    ic.ln("M32 5V26M18 26H46", c="L", w=3)
+    ic.fl(R(30, 11, 34, 20), c="A")
+    ic.fine("M27 50H37", c="D")
+
+
+@_dev("input-keyboard", "preferences-desktop-keyboard", "keyboard")
+def d_keyboard(ic):
+    ic.sil(R(4, 16, 60, 50, 3))
+    for row, (y, x0) in enumerate(((22, 10), (30, 12))):
+        for i in range(8 if row == 0 else 7):
+            x = x0 + i * 6
+            ic.fl(R(x, y, x + 4, y + 4), c="G")
+    ic.ln("M20 42H44", w=4)
+    ic.fl(R(10, 40, 16, 44), c="G")
+    ic.fl(R(48, 40, 54, 44), c="A")
+
+
+@_dev("audio-headphones", "audio-headset", "headphones")
+def d_headphones(ic):
+    ic.ln(P((11, 40), (11, 24), (19, 12), (26, 9), (38, 9), (45, 12), (53, 24), (53, 40)),
+          c="L", w=4, edge=True)
+    ic.sil(R(6, 34, 20, 58, 2))
+    ic.sil(R(44, 34, 58, 58, 2))
+    ic.ln("M13 40V52M51 40V52", c="G", w=3)
+    ic.fl(R(15, 30, 17, 33), c="A", glow=False)
+
+
+@_dev("audio-speakers", "audio-card", "audio-subwoofer", "preferences-desktop-sound",
+      "multimedia-volume-control", "audio-speaker-left", "audio-speaker-right", "audio-speaker-center")
+def d_speakers(ic):
+    ic.sil(R(13, 4, 51, 60, 3))
+    ic.ln(O(32, 40, 11.5), w=3.5)
+    ic.fl(O(32, 40, 4))
+    ic.ln(O(32, 18, 5.5), w=3)
+    ic.fl(R(44, 8, 47, 10), c="A", glow=False)
+
+
+@_dev("phone", "phone-apple-iphone", "phone-smartphone", "smartphone", "multimedia-player",
+      "pda", "tablet")
+def d_phone(ic):
+    ic.sil(R(17, 4, 47, 60, 4))
+    ic.fine(R(21, 12, 43, 50), c="D")
+    ic.ln("M28 8H36", c="L", w=2)
+    ic.ln("M25 18H39M25 24H35M25 30H39", w=2.5)
+    ic.fl(R(29, 53, 35, 56), c="A")
+
+
+@_dev("camera-photo", "accessories-camera", "camera", "camera-web", "camera-video")
+def d_camera(ic):
+    ic.sil(P((6, 21), (9, 18), (20, 18), (24, 11), (40, 11), (44, 18), (55, 18), (58, 21),
+             (58, 52), (55, 55), (9, 55), (6, 52), z=True))
+    ic.ln(O(32, 36, 11.5), w=3.5)
+    ic.fl(O(32, 36, 5), op=0.5)
+    ic.fl(R(47, 23, 53, 27), c="A")
+    ic.fine("M11 24H17", c="D")
+
+
+@_dev("printer", "printer-network", "printer-remote", "document-printer", "cs-printer", "gnome-dev-printer",
+      "preferences-desktop-printer", "printer-printing")
+def d_printer(ic):
+    ic.sil(R(17, 4, 47, 22), w=3)
+    ic.fine("M22 10H42M22 15H36", c="G")
+    ic.sil(R(5, 20, 59, 46, 3))
+    ic.fl(R(49, 25, 54, 28), c="A")
+    ic.sil(R(15, 38, 49, 60, (0, 0, 2, 2)), w=3)
+    ic.ln("M21 46H43M21 52H37", w=2.5)
+
+
+@_dev("battery", "battery-full", "battery-good", "preferences-power-and-battery-device")
+def d_battery(ic):
+    ic.sil(R(4, 18, 54, 46, 3))
+    ic.fl(R(55, 26, 60, 38), c="L")
+    for x in (10, 21, 32):
+        ic.fl(R(x, 24, x + 8, 40), c="G")
+    ic.fine(R(43, 24, 49, 40), c="D")
+
+
+@_dev("network-wireless", "nm-device-wireless", "network-wireless-hotspot", "preferences-wireless-device")
+def d_wireless(ic):
+    for r, c in ((28, "L"), (15, "G")):
+        ic.ln(ARC(32, 52, r, -135, -45), c=c, w=5, edge=True)
+    ic.sil(O(32, 52, 4.5), c="A", fill="A", w=1.5)
+
+
+@_dev("network-wired", "network-wired-activated", "nm-device-wired", "network-card")
+def d_wired(ic):
+    ic.ln("M32 46V62", c="L", w=6, edge=True)
+    ic.sil(R(14, 8, 50, 38, 2))
+    ic.sil(P((24, 38), (40, 38), (40, 46), (24, 46), z=True), w=3)
+    for x in range(21, 45, 4):
+        ic.ln(f"M{x} 14V22", c="A" if x == 21 else "G", w=2)
+    ic.fine("M20 30H44", c="D")
+
+
+# --- apps do COSMIC
+def _app(name, tag, *aliases):
+    def deco(f):
+        def g(ic):
+            plate(ic, tag)
+            f(ic)
+        D[name] = ("apps", g, list(aliases))
+        return f
+    return deco
+
+
+@_app("com.system76.CosmicFiles", "AT-F1", "system-file-manager", "file-manager", "folder-manager")
+def a_files(ic):
+    ic.sil(R(17, 11, 47, 53, 2), w=3)
+    for y in (25, 39):
+        ic.ln(f"M17 {y}H47", c="L", w=2.5)
+    for y in (16, 30, 44):
+        ic.ln(f"M27 {y + 2}H37", w=3)
+        ic.fine(R(29, y + 4.5, 35, y + 7), c="A", w=1, op=1)
+
+
+@_app("com.system76.CosmicTerm", "AT-T1", "utilities-terminal", "terminal", "org.freedesktop.terminal")
+def a_term(ic):
+    ic.sil(R(11, 12, 53, 46, 4), w=2.5)
+    for y in range(17, 44, 4):
+        ic.fine(f"M14 {y}H50", c="D", w=1, op=0.35)
+    ic.ln(P((17, 22), (25, 29), (17, 36)), w=4)
+    ic.fl(R(28, 33, 39, 38), c="A")
+    ic.fl(O(46, 51.5, 1.8), c="G", glow=False)
+    ic.fl(O(51, 51.5, 1.8), c="A", glow=False)
+
+
+@_app("com.system76.CosmicEdit", "AT-E1", "accessories-text-editor", "text-editor")
+def a_edit(ic):
+    ic.sil("M15 13L18 10H39L47 18V50L44 53H18L15 50Z", w=3)
+    ic.ln("M39 10V18H47", c="L", w=2, glow=False)
+    ic.ln("M20 22H33M20 29H42M20 36H29", w=3)
+    ic.ln("M37 31V45M34 31H40M34 45H40", c="A", w=2.5)
+
+
+@_app("com.system76.CosmicSettings", "AT-S1", "preferences-system", "preferences-desktop",
+      "systemsettings", "gnome-control-center", "org.gnome.Settings")
+def a_settings(ic):
+    with ic.at(32, 31):
+        for i in range(24):
+            a = math.radians(i * 15)
+            r0 = 18.5 if i % 6 else 17
+            ic.fine(P((round(r0 * math.cos(a), 2), round(r0 * math.sin(a), 2)),
+                      (round(21.5 * math.cos(a), 2), round(21.5 * math.sin(a), 2))),
+                    c="A" if i == 21 else "D", w=1.25 if i % 6 else 2, op=1)
+        g_cog(ic, r_out=15.5, r_in=11, teeth=8, hole=5, w=3.5)
+
+
+@_app("com.system76.CosmicStore", "AT-S2", "system-software-install", "software-store",
+      "software-center", "applications-store")
+def a_store(ic):
+    ic.sil(P((14, 21), (19, 14), (45, 14), (50, 21), z=True), w=3, tint=0.12)
+    ic.sil(R(14, 21, 50, 50, (0, 0, 2, 2)), w=3)
+    ic.fine("M18 25V46M46 25V46", c="D")
+    with ic.at(32, 35):
+        g_trefoil(ic, r0=3.6, r1=11)
+
+
+@_app("com.system76.CosmicAppLibrary", "AT-A1", "com.system76.CosmicPanelAppButton",
+      "com.system76.CosmicAppList", "view-app-grid", "applications-all")
+def a_library(ic):
+    for j, y in enumerate((13, 26, 39)):
+        for i, x in enumerate((15, 28, 41)):
+            c = "A" if (i, j) == (1, 1) else "G"
+            ic.fl(R(x, y, x + 9, y + 9, 1.5), c=c, op=0.3, glow=False)
+            ic.ln(R(x, y, x + 9, y + 9, 1.5), c=c, w=2.5)
+
+
+@_app("com.system76.CosmicLauncher", "AT-L1", "com.system76.CosmicPanelLauncherButton",
+      "system-search", "search")
+def a_launcher(ic):
+    ic.ln("M36 35L47 46", c="L", w=6.5, edge=True)
+    ic.sil(O(28, 27, 12.5), c="G", w=4)
+    ic.fine("M28 19V23M28 31V35M20 27H24M32 27H36", c="A", w=1.75, op=1)
+
+
+@_app("com.system76.CosmicWorkspaces", "AT-W1", "com.system76.CosmicPanelWorkspacesButton",
+      "com.system76.CosmicAppletWorkspaces", "preferences-workspaces-app", "workspace-switcher")
+def a_workspaces(ic):
+    for (x, y), c in zip(((12, 14), (34, 14), (12, 32), (34, 32)), ("A", "G", "G", "G")):
+        ic.fl(R(x, y, x + 18, y + 14, 1.5), c=c, op=0.3 if c == "A" else 0.12, glow=False)
+        ic.ln(R(x, y, x + 18, y + 14, 1.5), c=c, w=2.5)
+
+
+@_app("com.system76.CosmicScreenshot", "AT-C1", "accessories-screenshot", "applets-screenshooter",
+      "screenshot", "org.gnome.Screenshot")
+def a_screenshot(ic):
+    m = 8
+    for (x, y, sx, sy) in ((13, 12, 1, 1), (51, 12, -1, 1), (51, 48, -1, -1), (13, 48, 1, -1)):
+        ic.ln(P((x, y + sy * m), (x, y), (x + sx * m, y)), w=4)
+    ic.ln(O(32, 30, 7.5), c="L", w=3)
+    ic.fine("M32 18V24M32 36V42M20 30H26M38 30H44", c="A", w=1.75, op=1)
+    ic.fl(O(32, 30, 2), c="A")
+
+
+@_app("com.system76.CosmicPlayer", "AT-P1", "multimedia-video-player", "multimedia-player-app",
+      "media-player")
+def a_player(ic):
+    ic.ln(O(32, 30, 16), c="L", w=3)
+    for i in range(12):
+        a = math.radians(i * 30)
+        ic.fine(P((round(32 + 18.5 * math.cos(a), 2), round(30 + 18.5 * math.sin(a), 2)),
+                  (round(32 + 21 * math.cos(a), 2), round(30 + 21 * math.sin(a), 2))), c="D", w=1.5)
+    ic.fl(P((27, 21), (41, 30), (27, 39), z=True), c="G", op=0.3, glow=False)
+    ic.ln(P((27, 21), (41, 30), (27, 39), z=True), w=3.5)
+
+
+@_app("com.system76.CosmicMonitor", "AT-M1", "utilities-system-monitor", "gnome-system-monitor",
+      "system-monitor")
+def a_monitor(ic):
+    for x in range(14, 51, 9):
+        ic.fine(f"M{x} 13V47", c="D", w=1, op=0.5)
+    for y in (13, 21.5, 30, 38.5, 47):
+        ic.fine(f"M11 {y}H53", c="D", w=1, op=0.5)
+    ic.ln(P((11, 32), (21, 32), (25, 22), (31, 42), (37, 16), (41, 32), (53, 32)), w=3.5)
+    ic.fl(O(53, 32, 2.2), c="A")
+
+
+@_app("com.system76.CosmicViewer", "AT-V1", "multimedia-photo-viewer", "image-viewer",
+      "eog", "org.gnome.eog")
+def a_viewer(ic):
+    ic.sil(R(12, 13, 52, 47, 2), w=3)
+    with ic.at(32, 31):
+        g_mountain(ic)
+
+
+# nomes de terceiros que não devem ser redesenhados (apenas segurança contra aliases acidentais)
+THIRD_PARTY = {"gnome-control-center", "org.gnome.Settings", "gnome-system-monitor", "eog",
+               "org.gnome.eog", "org.gnome.Screenshot", "systemsettings"}
+for _ctx, _f, _al in D.values():
+    _al[:] = [a for a in _al if a not in THIRD_PARTY]
+
+
+# ------------------------------------------------------------------ escrita
+def put(path, text):
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    path.write_text(text)
+
+
+def link(path, target):
+    if path.is_symlink() or path.exists():
+        path.unlink()
+    os.symlink(target, path)
+
+
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in VARIANTS:
+    if len(sys.argv) != 3 or sys.argv[1] not in RAMP:
         sys.exit(__doc__)
     v, out = sys.argv[1], Path(sys.argv[2])
-    dark, light = VARIANTS[v]
-    dirs = []
+    dark, light = RAMP[v]
+    pal = PALETTES[v]
+
+    # camada 1: reserva recolorida
     for ctx in CONTEXTS:
         dst = out / "scalable" / ctx
         dst.mkdir(parents=True, exist_ok=True)
+        if not (SRC / ctx).is_dir():
+            continue
         for f in sorted((SRC / ctx).glob("*.svg")):
             if f.stem.endswith("-symbolic"):
                 continue
-            text = HEX.sub(lambda m: recolor(m.group(1), dark, light), f.read_text())
-            (dst / f.name).write_text(text)
-        dirs.append(f"scalable/{ctx}")
-    sections = "".join(f"\n[{d}]\nSize=128\nMinSize=8\nMaxSize=512\nType=Scalable\nContext={CONTEXTS[d.split('/')[1]]}\n"
-                       for d in dirs)
+            put(dst / f.name, HEX.sub(lambda m: recolor(m.group(1), dark, light), f.read_text()))
+
+    # camada 2: desenhos próprios + aliases
+    owner = {}
+    for name, (ctx, fn, aliases) in D.items():
+        ic = Icon()
+        fn(ic)
+        put(out / "scalable" / ctx / f"{name}.svg", ic.svg(pal))
+        owner[name] = ctx
+        for a in aliases:
+            if a not in owner:
+                link(out / "scalable" / ctx / f"{a}.svg", f"{name}.svg")
+                owner[a] = ctx
+    # o mesmo nome recolorido em outro contexto não pode concorrer com o desenho
+    for name, ctx in owner.items():
+        for other in CONTEXTS:
+            p = out / "scalable" / other / f"{name}.svg"
+            if other != ctx and (p.exists() or p.is_symlink()):
+                link(p, f"../{ctx}/{name}.svg")
+
+    dirs = [f"scalable/{c}" for c in CONTEXTS]
+    sections = "".join(f"\n[scalable/{c}]\nSize=64\nMinSize=8\nMaxSize=512\nType=Scalable\nContext={x}\n"
+                       for c, x in CONTEXTS.items())
     (out / "index.theme").write_text(
-        "[Icon Theme]\nName=ATOMTERM\nComment=Pastas e lugares nas cores do ATOMTERM\n"
+        "[Icon Theme]\nName=ATOMTERM\nComment=Ícones de monitor vetorial do ATOMTERM (NUCLEUS INDUSTRIES)\n"
         f"Inherits=Cosmic,Pop,hicolor\nExample=folder\nDirectories={','.join(dirs)}\n{sections}")
-    print(f"ícones atomterm-{v} gerados em {out}")
+    print(f"ícones atomterm-{v} gerados em {out} ({len(D)} desenhos, {len(owner)} nomes)")
 
 
 if __name__ == "__main__":

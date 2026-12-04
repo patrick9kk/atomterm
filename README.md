@@ -62,8 +62,16 @@ e o brilho azul da **radiação Cherenkov**.
     gravava só o v1, então no COSMIC 1.12 a interface continuava com o tema anterior. O v1 segue
     sendo gravado para versões antigas.
   - **Apps GTK 3/4 e libadwaita** seguem o tema: o próprio COSMIC regenera o `gtk.css` a partir do v2.
-  - **Ícones `atomterm-icons`:** herda o Cosmic e recolore pastas e lugares (pasta pessoal, lixeira,
-    downloads...) na rampa da variante. Os ícones simbólicos já seguem a cor do tema.
+  - **Ícones `atomterm-icons`:** 63 desenhos próprios, gerados por código, que cobrem 376 nomes:
+    - pastas e lugares
+    - tipos de arquivo (texto, scripts, código, PDF, documentos, mídia, pacotes, executáveis)
+    - dispositivos
+    - os apps do COSMIC no dock e no lançador
+
+    O estilo é o dos cursores: contorno de fósforo com halo, miolo escuro, cantos chanfrados e
+    plaquetas "AT-xx" a partir de 48 px. O que não foi redesenhado usa o ícone colorido do Cosmic
+    recolorido na rampa da variante. Os simbólicos seguem a cor do tema, e apps de terceiros
+    mantêm os ícones deles.
   - **Cursores `atomterm-cursors`:** visual de monitor vetorial, com miolo escuro, contorno de fósforo
     na cor da variante, fio preto (visível em fundo claro) e halo. São 24 desenhos (110 nomes,
     incluindo os de X11 e Qt) em 24, 32, 48 e 64 px. O cursor de espera é um átomo com elétrons
@@ -187,7 +195,7 @@ atomterm boot build|setup|remove|status|test   tela de boot (setup/remove pedem 
 | `share/atomterm.bash` | Prompt e animação de boot, carregados pelo `~/.bashrc` |
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
 | `bin/atomterm-theme` | Gera o tema da interface do COSMIC (v2 e v1) para a variante |
-| `bin/atomterm-icons` | Gera o tema de ícones (pastas e lugares recoloridos) |
+| `bin/atomterm-icons` | Desenha o tema de ícones (63 desenhos, 376 nomes) e recolore o resto |
 | `bin/atomterm-cursors` | Gera o tema de cursores (Xcursor) |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |

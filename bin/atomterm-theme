@@ -151,6 +151,10 @@ def write_v2(cosmic, v, dark, light, accent):
             text = transform_hex(text, dark, light, accent, amber=False)
         else:
             text = transform_hex(text, dark, light, accent)
+            if f.name == "icon_button":               # menus do topo das janelas: texto claro, não cinza
+                lt = hexc(light)[:-2]
+                text = re.sub(r'(\bon: ")#[0-9A-F]{6}', rf"\g<1>{lt}", text)
+                text = re.sub(r'(\bon_disabled: ")#[0-9A-F]{6}', rf"\g<1>{lt}", text)
         put(out / f.name, text)
 
     b = cosmic / "com.system76.CosmicTheme.Dark.Builder" / "v2"

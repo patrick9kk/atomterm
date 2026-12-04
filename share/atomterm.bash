@@ -19,7 +19,7 @@ _AT_FG="$(_at_rgb 0)"; _AT_AC="$(_at_rgb 3)"; _AT_HI="$(_at_rgb 6)"; _AT_WN="$(_
 # ---------- Prompt ----------
 #  ┌─[☢ usuario@host]─[~/pasta]
 #  └─▶
-PS1="\[${_AT_DM}\]┌─[\[${_AT_AC}\]☢ \u@\h\[${_AT_DM}\]]─[\[${_AT_HI}\]\w\[${_AT_DM}\]]\n└─\[${_AT_AC}\]▶\[${_AT_FG}\] "
+PS1="\[${_AT_DM}\]┌─[\[${_AT_AC}\]☢ \u@\h\[${_AT_DM}\]]─[\[${_AT_HI}\]\w\[${_AT_DM}\]]\n└─\[${_AT_AC}\]▶\[${_AT_R}\] "   # o que você digita sai na cor normal do terminal (legível)
 PS2="\[${_AT_DM}\]  …\[${_AT_FG}\] "
 
 # ---------- Cores das ferramentas de terminal (somem junto com o bloco do .bashrc no off) ----------

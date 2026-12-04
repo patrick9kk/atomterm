@@ -1,7 +1,7 @@
 {
     (9101): (
         name: "ATOMTERM Completa",
-        foreground: "#3DFF7A",
+        foreground: "#E6EEF2",
         background: "#020A10",
         cursor: "#E6F8FF",
         bright_foreground: "#FFFFFF",

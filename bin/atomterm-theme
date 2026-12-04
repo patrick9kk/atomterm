@@ -54,6 +54,10 @@ VARIANTS = {   # escuro da rampa, claro da rampa (texto), destaque
 }
 DEFAULT_ACCENT_HUE = colorsys.rgb_to_hsv(0.388, 0.816, 0.875)[0]   # ciano do COSMIC
 DEFAULT_ACCENT_V = 0.875
+AMBER = (1.0, 0.690, 0.0)                              # #FFB000: avisos em todas as variantes
+AMBER_HUE = colorsys.rgb_to_hsv(*AMBER)[0]
+TEXT_TINT = {"full": (0.239, 1.0, 0.478), "cherenkov": (0.624, 0.847, 1.0), "robco": (0.239, 1.0, 0.478)}
+SHELL = {"gaps": "(0, 4)", "active_hint": "2", "shade": '"#020A10A0"'}   # linha de foco fina, janelas mais juntas
 
 RADII = """(
     radius_0: (0.0, 0.0, 0.0, 0.0),
@@ -85,7 +89,9 @@ def recolor(rgb, dark, light, accent):
     if dh < 0.06:                                    # tons do ciano padrão → destaque da variante
         ah, as_, av = colorsys.rgb_to_hsv(*accent)
         return colorsys.hsv_to_rgb(ah, min(1.0, as_ * s / 0.56), min(1.0, av * v / DEFAULT_ACCENT_V))
-    return rgb                                       # cores de status: mantém
+    if 0.03 <= h <= 0.17 and s > 0.3:                # laranja/amarelo de aviso → âmbar #FFB000 (mesmo brilho)
+        return colorsys.hsv_to_rgb(AMBER_HUE, max(s, 0.85), v)
+    return rgb                                       # demais cores de status (verde, vermelho): mantém
 
 
 def transform(text, dark, light, accent):
@@ -126,6 +132,8 @@ def write_v2(cosmic, v, dark, light, accent):
             text = f'"{ICON_THEME}"'                  # pastas e lugares recoloridos (atomterm-icons)
         elif f.name in ("font", "mono_font") and fam:
             text = font_ron(fam)                      # interface em fonte de terminal
+        elif f.name in SHELL:
+            text = SHELL[f.name]
         else:
             text = transform_hex(text, dark, light, accent)
         put(out / f.name, text)
@@ -135,7 +143,9 @@ def write_v2(cosmic, v, dark, light, accent):
     bg = recolor((0.10588235,) * 3, dark, light, accent)
     over = {"accent": f'Some("{hexc(accent)}")', "bg_color": f'Some("{hexc(bg)}")',
             "window_hint": srgb(accent), "corner_radii": RADII,
-            "neutral_tint": f'Some("{hexc(NEUTRAL_TINT[v])}")'}
+            "neutral_tint": f'Some("{hexc(NEUTRAL_TINT[v])}")',
+            "warning": f'Some("{hexc(AMBER)}")', "text_tint": f'Some("{hexc(TEXT_TINT[v])}")',
+            "gaps": SHELL["gaps"], "active_hint": SHELL["active_hint"]}
     for f in SRC2_BUILDER.iterdir():
         if f.name == "icon_theme" and ICONS_OK:
             text = f'"{ICON_THEME}"'
@@ -148,6 +158,17 @@ def write_v2(cosmic, v, dark, light, accent):
         else:
             text = transform_hex(f.read_text(), dark, light, accent)
         put(b / f.name, text)
+    # painel, dock e applets: lote separado (trocas de canto e de painel juntas geram erros no COSMIC)
+    import time
+    time.sleep(1)
+    tsv = Path(__file__).resolve().parent.parent / "share" / "cosmic-shell.tsv"
+    for line in tsv.read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            key, val = line.split("\t", 1)
+            dst = cosmic / key
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            put(dst, val)
+
     # CosmicTk: densidade e cabeçalho compactos (painéis e listas mais "de terminal")
     tk = cosmic / "com.system76.CosmicTk" / "v1"
     tk.mkdir(parents=True, exist_ok=True)

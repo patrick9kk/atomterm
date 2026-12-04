@@ -1,0 +1,8 @@
+# Chaves extras do COSMIC (painel, dock, applets) que o ATOMTERM grava. Uma por linha: caminho<TAB>valor RON.
+# Lidas pelo bin/atomterm (backup/restauração: entram na lista MANAGED) e pelo bin/atomterm-theme (gravação).
+com.system76.CosmicPanel.Dock/v1/size	S
+com.system76.CosmicPanel.Dock/v1/anchor_gap	false
+com.system76.CosmicPanel.Dock/v1/margin	0
+com.system76.CosmicAppletTime/v1/show_date_in_top_panel	true
+com.system76.CosmicAppletBattery/v1/show_percentage	true
+com.system76.CosmicWorkspaces/v1/show_workspace_number	true

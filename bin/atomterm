@@ -42,6 +42,9 @@ for _f in /usr/share/cosmic/com.system76.CosmicTheme.Dark/v1/*; do   # tema calc
   [[ -e $_f ]] && MANAGED+=("com.system76.CosmicTheme.Dark/v1/${_f##*/}")
 done
 MANAGED+=(com.system76.CosmicTk/v1/interface_density com.system76.CosmicTk/v1/header_size)   # densidade compacta
+while IFS=$'\t' read -r _k _; do   # painel, dock e applets (tabela única em share/cosmic-shell.tsv)
+  [[ -z $_k || $_k == \#* ]] || MANAGED+=("$_k")
+done < "$ROOT/share/cosmic-shell.tsv"
 for _d in com.system76.CosmicTheme.Dark com.system76.CosmicTheme.Dark.Builder; do   # COSMIC 1.x lê o v2
   for _f in /usr/share/cosmic/$_d/v2/*; do
     [[ -e $_f ]] && MANAGED+=("$_d/v2/${_f##*/}")

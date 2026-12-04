@@ -41,6 +41,10 @@ e o brilho azul da **radiação Cherenkov**.
 - **Interfaces em estilo terminal:** Configurações, Arquivos, painel e diálogos do COSMIC usam fonte
   monoespaçada (Fira Mono, ou a melhor instalada) e densidade compacta. Na variante Completa o texto é
   verde-fósforo, com destaques em azul Cherenkov. `atomterm font sans` volta à fonte normal do sistema.
+  Avisos em âmbar de verdade (#FFB000), linha de foco fina (2 px), janelas mais juntas (4 px), sombra de
+  diálogo no tom do fundo, dock menor e colado à borda (um "trilho" de console), data no relógio do
+  painel, porcentagem da bateria e número das áreas de trabalho. As chaves de painel e applets ficam em
+  `share/cosmic-shell.tsv` e voltam ao original no `off`.
 - **Tema da interface do COSMIC (fase 2):** painel, dock, janelas, botões e apps COSMIC nas cores
   da variante, com cantos retos de terminal e borda azul (ou verde) na janela ativa. Gerado por
   `bin/atomterm-theme` a partir do tema escuro padrão do sistema, recolorindo cada cor.
@@ -216,6 +220,7 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 - `com.system76.CosmicTheme.Dark/v1/*` e `com.system76.CosmicTheme.Dark.Builder/v1/{accent,bg_color,corner_radii,window_hint}`
 - `com.system76.CosmicTheme.Dark/v2/*` e `com.system76.CosmicTheme.Dark.Builder/v2/*`
 - `com.system76.CosmicTk/v1/{interface_density,header_size}`
+- as chaves de painel, dock e applets listadas em `share/cosmic-shell.tsv`
 
 Fora do COSMIC, a fase 3 cria `~/.local/share/icons/atomterm-icons`, `atomterm-cursors` e
 `default/index.theme` (cursor do compositor) e troca o `cursor-theme` do GNOME. O `off` desfaz tudo e

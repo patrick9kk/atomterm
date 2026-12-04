@@ -92,9 +92,16 @@ e o brilho azul da **radiação Cherenkov**.
   - O COSMIC toca alguns sons com caminho fixo em `/usr/share/sounds` (volume, bateria fraca);
     esses continuam os do sistema.
 
+- **Tela de login e de bloqueio (fase 7):** o `cosmic-greeter` lê, para cada usuário, o tema v2 e o
+  wallpaper da configuração dele (o daemon roda como root e envia a imagem para a tela de login).
+  Com o tema gravado no v2 desde a fase 3, a tela de login e a de bloqueio aparecem nas cores da
+  variante, com o wallpaper estático do núcleo, **sem nenhuma mudança como root**. O `off` também
+  devolve o visual original a elas. `atomterm login preview` bloqueia a sessão para conferir.
+  Layout e textos do greeter não são personalizáveis sem recompilá-lo.
+
 ### Em desenvolvimento
 
-- Próximas fases: tela de boot (Plymouth) e tela de login.
+- Próxima fase: tela de boot (Plymouth).
 
 ## Instalação
 
@@ -134,6 +141,7 @@ atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 atomterm tray on|off                 botão na barra superior para pausar a animação
 atomterm widget on|off|monitor [n]   painel de status (monitor automático = o maior)
 atomterm sounds on|off|test          sons do tema
+atomterm login preview               bloqueia a sessão para ver o visual da tela de login
 ```
 
 ## Como funciona

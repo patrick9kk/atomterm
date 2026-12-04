@@ -10,6 +10,7 @@
 #   atomterm tray on|off                 botão na barra superior para pausar a animação
 #   atomterm widget on|off|monitor [n]   painel de status TERMLINK na área de trabalho
 #   atomterm sounds on|off|test          sons do tema (CRT, Geiger, rádio)
+#   atomterm login preview               bloqueia a sessão para ver o visual da tela de login
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -424,6 +425,13 @@ case ${1:-help} in
       resume) rm -f "$CONF/atomterm/force-battery"; info "Animação liberada (continua se estiver na tomada)." ;;
       *)   die "use: atomterm anim on|off|pause|resume" ;;
     esac ;;
+  login)
+    case ${2:-} in
+      preview) is_on || die "ligue o tema primeiro: atomterm on"
+               info "Bloqueando a sessão: a tela de bloqueio usa o mesmo visual da tela de login."
+               loginctl lock-session ;;
+      *)       die "use: atomterm login preview" ;;
+    esac ;;
   sounds)
     case ${2:-} in
       on)   rm -f "$SOUNDS_OFF"; is_on && apply_sounds; info "Sons LIGADOS." ;;
@@ -453,5 +461,5 @@ case ${1:-help} in
       off)   gestures_off ;;
       *)     die "use: atomterm gestures setup|on|off" ;;
     esac ;;
-  *)      sed -n '2,12p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,13p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

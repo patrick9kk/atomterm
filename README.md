@@ -66,9 +66,20 @@ e o brilho azul da **radiação Cherenkov**.
     incluindo os de X11 e Qt) em 24, 32, 48 e 64 px. O cursor de espera é um átomo com elétrons
     girando. Gerados por código em `bin/atomterm-cursors` (formato Xcursor, só biblioteca padrão).
 
+- **Painel de status TERMLINK (fase 4):** quadro de terminal de fósforo no canto superior direito do
+  maior monitor. Mostra relógio e data, CPU com gráfico das últimas amostras, temperatura, RAM, disco,
+  bateria, estado da NVIDIA, ventoinhas e rede, e troca a linha final por um ALERTA em âmbar quando
+  algo passa do limite (temperatura ≥ 85 °C, memória ou disco ≥ 90%, bateria ≤ 20%).
+  - Roda dentro do mesmo serviço do wallpaper, sobreposto a ele (ordem de camadas garantida).
+    Com a animação desligada, abre só o painel no canto, sem WebKit (~20 MB de RAM).
+  - Atualiza a cada 2 s na tomada e a cada 10 s na bateria ou com a pausa ligada.
+  - Feito só com GTK e CSS, sem dependências novas. Para testar numa janela comum:
+    `bin/atomterm-widget --preview`.
+  - O botão da barra ganhou **Mostrar/Ocultar painel de status**.
+
 ### Em desenvolvimento
 
-- Próximas fases: widget de desktop, sons, tela de boot (Plymouth) e tela de login.
+- Próximas fases: sons, tela de boot (Plymouth) e tela de login.
 
 ## Instalação
 
@@ -106,6 +117,7 @@ atomterm pip                         abre o painel de pulso animado
 atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
 atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 atomterm tray on|off                 botão na barra superior para pausar a animação
+atomterm widget on|off|monitor [n]   painel de status (monitor automático = o maior)
 ```
 
 ## Como funciona
@@ -121,7 +133,8 @@ atomterm tray on|off                 botão na barra superior para pausar a anim
 | `bin/atomterm-cursors` | Gera o tema de cursores (Xcursor) |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |
-| `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e congela na bateria |
+| `bin/atomterm-widget` | Painel de status TERMLINK (usado pelo `atomterm-bg`; `--preview` para testar) |
+| `bin/atomterm-bg` | Mostra o wallpaper animado e o painel atrás das janelas; congela na bateria |
 | `wallpaper/nucleus.html` | Wallpaper animado (núcleo em ASCII + malha de engenharia) |
 | `build-wallpapers.sh`, `wallpaper/export-nucleus.sh` | Exportam quadros estáticos do núcleo |
 | `preview/index.html` | Prévia interativa da área de trabalho, para validar o visual antes de aplicar |

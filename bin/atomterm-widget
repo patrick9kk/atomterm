@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""ATOMTERM WIDGET — painel de status "TERMLINK" para a área de trabalho.
+
+Relógio, CPU (com gráfico), temperatura, RAM, disco, bateria, NVIDIA, ventoinhas e rede,
+num quadro de terminal de fósforo. Feito só com GTK + CSS (sem cairo): barras em blocos,
+gráfico com ▁▂▃▅▇ e brilho por text-shadow.
+
+Normalmente roda dentro do atomterm-bg (sobreposto ao wallpaper). Para testar sozinho:
+  atomterm-widget --preview [full|cherenkov|robco]
+"""
+import os
+import socket
+import sys
+import time
+from collections import deque
+from pathlib import Path
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk  # noqa: E402
+
+PALETTES = {   # texto, interface, destaque, alerta, apagado, fundo (r,g,b)
+    "full":      ("#3DFF7A", "#2E9BFF", "#E6F8FF", "#FFB000", "#1D4A6E", (2, 10, 16)),
+    "cherenkov": ("#7FD4FF", "#2E9BFF", "#E6F8FF", "#FFB000", "#163A5C", (2, 8, 20)),
+    "robco":     ("#3DFF7A", "#33CC66", "#CCFFDD", "#FFB000", "#1A4A26", (2, 10, 4)),
+}
+BAR = 20                      # segmentos de cada barra
+SPARK = "▁▂▃▄▅▆▇█"
+HIST = 37                     # amostras do gráfico de CPU (cabe nas 44 colunas)
+DIAS = ["SEG", "TER", "QUA", "QUI", "SEX", "SÁB", "DOM"]
+MESES = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+
+
+def read(path, default=""):
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return default
+
+
+def hwmon(name):
+    for h in Path("/sys/class/hwmon").glob("hwmon*"):
+        if read(h / "name") == name:
+            return h
+    return None
+
+
+class Stats:
+    """Lê /proc e /sys; guarda o estado anterior para calcular taxas."""
+
+    def __init__(self):
+        self.cpu_prev = None
+        self.net_prev = None
+        self.hist = deque([0.0] * HIST, maxlen=HIST)
+        self.core = hwmon("coretemp")
+        self.fans = hwmon("acer") or next((h for h in Path("/sys/class/hwmon").glob("hwmon*")
+                                           if (h / "fan1_input").exists()), None)
+        self.bat = next(iter(sorted(Path("/sys/class/power_supply").glob("BAT*"))), None)
+        self.gpu = next((d for d in Path("/sys/bus/pci/devices").glob("*")
+                         if read(d / "vendor") == "0x10de" and read(d / "class").startswith("0x03")), None)
+
+    def cpu(self):
+        f = [int(x) for x in read("/proc/stat").splitlines()[0].split()[1:]]
+        idle, total = f[3] + f[4], sum(f)
+        pct = 0.0
+        if self.cpu_prev:
+            di, dt = idle - self.cpu_prev[0], total - self.cpu_prev[1]
+            pct = 100.0 * (1 - di / dt) if dt else 0.0
+        self.cpu_prev = (idle, total)
+        self.hist.append(pct)
+        return pct
+
+    def temp(self):
+        if self.core:
+            v = read(self.core / "temp1_input")
+            if v:
+                return int(v) / 1000
+        return None
+
+    def mem(self):
+        m = {}
+        for line in read("/proc/meminfo").splitlines():
+            k, v = line.split(":", 1)
+            m[k] = int(v.split()[0]) * 1024
+        return m["MemTotal"] - m["MemAvailable"], m["MemTotal"]
+
+    def disk(self):
+        s = os.statvfs("/")
+        return (s.f_blocks - s.f_bfree) * s.f_frsize, s.f_blocks * s.f_frsize
+
+    def battery(self):
+        if not self.bat:
+            return None
+        return int(read(self.bat / "capacity", "0")), read(self.bat / "status", "Unknown")
+
+    def nvidia(self):
+        if not self.gpu:
+            return None
+        if not Path("/sys/module/nvidia").exists():
+            return "desligada"
+        return {"active": "ativa", "suspended": "ociosa"}.get(read(self.gpu / "power/runtime_status"), "?")
+
+    def fan_rpm(self):
+        if not self.fans:
+            return []
+        return [int(read(p, "0")) for p in sorted(self.fans.glob("fan*_input"))]
+
+    def net(self):
+        rx = tx = 0
+        for line in read("/proc/net/dev").splitlines()[2:]:
+            name, data = line.split(":", 1)
+            if name.strip() == "lo":
+                continue
+            v = data.split()
+            rx, tx = rx + int(v[0]), tx + int(v[8])
+        now = time.monotonic()
+        rate = (0.0, 0.0)
+        if self.net_prev:
+            dt = now - self.net_prev[0] or 1
+            rate = ((rx - self.net_prev[1]) / dt, (tx - self.net_prev[2]) / dt)
+        self.net_prev = (now, rx, tx)
+        return rate
+
+
+def gb(n):
+    return f"{n / 1024 ** 3:.1f}".replace(".", ",")
+
+
+def rate(n):
+    for unit in ("B/s", "KB/s", "MB/s", "GB/s"):
+        if n < 1024 or unit == "GB/s":
+            return (f"{n:.0f} {unit}" if unit in ("B/s", "KB/s") else f"{n:.1f} {unit}").replace(".", ",")
+        n /= 1024
+
+
+def uptime():
+    s = int(float(read("/proc/uptime", "0").split()[0]))
+    d, h, m = s // 86400, s % 86400 // 3600, s % 3600 // 60
+    return f"{d}d{h:02d}h" if d else f"{h}h{m:02d}"
+
+
+class StatusWidget(Gtk.EventBox):          # EventBox: desenha fundo e borda do CSS (Box não desenha)
+    def __init__(self, variant="full"):
+        super().__init__()
+        self.set_visible_window(True)              # sem janela própria o GTK 3 não desenha o fundo
+        self.stats = Stats()
+        self.blink = False
+        self.get_style_context().add_class("atomterm-widget")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.set_margin_top(12); box.set_margin_bottom(10)      # EventBox ignora o padding do CSS
+        box.set_margin_start(16); box.set_margin_end(16)
+        self.add(box)
+        self.clock = Gtk.Label(xalign=0)
+        self.body = Gtk.Label(xalign=0)
+        for w in (self.clock, self.body):
+            w.set_use_markup(True)
+            box.pack_start(w, False, False, 0)
+        self.css = Gtk.CssProvider()
+        self.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        for w in (self.clock, self.body):
+            w.get_style_context().add_provider(self.css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+        self.set_variant(variant)
+        self.stats.cpu()
+        self.stats.net()                              # primeira leitura: base das taxas
+
+    def set_variant(self, variant):
+        self.p = PALETTES.get(variant, PALETTES["full"])
+        txt, ui, hi, warn, dim, bg = self.p
+        self.css.load_from_data(f"""
+            .atomterm-widget {{
+                background-color: rgba({bg[0]},{bg[1]},{bg[2]},0.84);
+                background-image: repeating-linear-gradient(to bottom, rgba(255,255,255,0.025) 0px,
+                                  rgba(255,255,255,0.025) 1px, transparent 1px, transparent 3px);
+                border: 1px solid {ui};
+                border-radius: 2px;
+                box-shadow: 0 0 14px alpha({ui}, 0.35), inset 0 0 24px alpha({ui}, 0.10);
+            }}
+            label {{
+                font-family: "DejaVu Sans Mono", monospace;
+                font-size: 10pt;
+                color: {txt};
+                text-shadow: 0 0 6px alpha({txt}, 0.55);
+            }}
+        """.encode())
+
+    def bar(self, pct, warn=False):
+        txt, ui, hi, wcol, dim, _ = self.p
+        n = max(0, min(BAR, round(pct / 100 * BAR)))
+        col = wcol if warn else txt
+        return f'<span foreground="{col}">{"█" * n}</span><span foreground="{dim}">{"░" * (BAR - n)}</span>'
+
+    def update(self):
+        txt, ui, hi, warn, dim, _ = self.p
+        s = self.stats
+        lab = lambda t: f'<span foreground="{ui}">{t:<7}</span>'
+        alerts = []
+
+        now = time.localtime()
+        self.clock.set_markup(
+            f'<span foreground="{ui}">☢ NUCLEUS INDUSTRIES</span><span foreground="{dim}"> ─── </span>'
+            f'<span foreground="{ui}">TERMLINK</span>\n'
+            f'<span foreground="{hi}" size="xx-large" weight="bold">{time.strftime("%H:%M", now)}</span>'
+            f'<span foreground="{txt}">   {DIAS[now.tm_wday]} {now.tm_mday:02d} {MESES[now.tm_mon - 1]} {now.tm_year}</span>')
+
+        cpu, t = s.cpu(), s.temp()
+        hot = t is not None and t >= 85
+        if hot:
+            alerts.append("TEMPERATURA ALTA")
+        spark = "".join(SPARK[min(7, int(v / 100 * 8))] for v in s.hist)
+        used, total = s.mem()
+        mem_pct = used / total * 100
+        d_used, d_total = s.disk()
+        d_pct = d_used / d_total * 100
+        if mem_pct >= 90:
+            alerts.append("MEMÓRIA CHEIA")
+        if d_pct >= 90:
+            alerts.append("DISCO CHEIO")
+
+        lines = [
+            f'<span foreground="{ui}">{socket.gethostname()} · kernel {os.uname().release.split("-")[0]} · ligado {uptime()}</span>',
+            f'<span foreground="{dim}">{"─" * 44}</span>',
+            f'{lab("CPU")}{self.bar(cpu, hot)} {cpu:3.0f}%'
+            + (f'  <span foreground="{warn if hot else txt}">{t:.0f}°C</span>' if t is not None else ""),
+            f'{" " * 7}<span foreground="{ui}">{spark}</span>',
+            f'{lab("RAM")}{self.bar(mem_pct, mem_pct >= 90)} {gb(used)}/{gb(total)} GB',
+            f'{lab("DISCO")}{self.bar(d_pct, d_pct >= 90)} {gb(d_used)}/{gb(d_total)} GB',
+        ]
+        b = s.battery()
+        if b:
+            cap, st = b
+            low = st == "Discharging" and cap <= 20
+            if low:
+                alerts.append("BATERIA FRACA")
+            estado = {"Charging": "carregando", "Discharging": "na bateria", "Full": "tomada",
+                      "Not charging": "tomada"}.get(st, st.lower())
+            lines.append(f'{lab("BATER.")}{self.bar(cap, low)} {cap:3d}% · {estado}')
+        extra = []
+        g = s.nvidia()
+        if g:
+            extra.append(f'{lab("NVIDIA")}{g:<10}')
+        rpm = s.fan_rpm()
+        if rpm:
+            extra.append(f'<span foreground="{ui}">VENT</span> {"/".join(str(r) for r in rpm)} RPM')
+        if extra:
+            lines.append(" ".join(extra))
+        down, up = s.net()
+        lines.append(f'{lab("REDE")}↓ {rate(down):<11} ↑ {rate(up)}')
+        lines.append(f'<span foreground="{dim}">{"─" * 44}</span>')
+        self.blink = not self.blink
+        cursor = "▌" if self.blink else " "
+        if alerts:
+            lines.append(f'<span foreground="{warn}">&gt; ALERTA: {" · ".join(alerts)}{cursor}</span>')
+        else:
+            lines.append(f'<span foreground="{txt}">&gt; STATUS: NOMINAL{cursor}</span>')
+        self.body.set_markup("\n".join(lines))
+        return True
+
+
+def preview(variant):
+    win = Gtk.Window(title="ATOMTERM widget")
+    win.set_resizable(False)
+    visual = win.get_screen().get_rgba_visual()
+    if visual:
+        win.set_visual(visual)
+    win.set_app_paintable(True)
+    w = StatusWidget(variant)
+    w.update()
+    GLib.timeout_add_seconds(2, w.update)
+    win.add(w)
+    win.connect("destroy", Gtk.main_quit)
+    win.show_all()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "--preview":
+        preview(sys.argv[2] if len(sys.argv) > 2 else "full")
+    else:
+        sys.exit(__doc__)

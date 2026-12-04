@@ -8,6 +8,7 @@
 #   atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
 #   atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 #   atomterm tray on|off                 botão na barra superior para pausar a animação
+#   atomterm widget on|off|monitor [n]   painel de status TERMLINK na área de trabalho
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -43,6 +44,7 @@ done
 UNIT_DIR="$CONF/systemd/user"
 UNIT="$UNIT_DIR/atomterm-bg.service"
 ANIM_OFF="$CONF/atomterm/anim-off"
+WIDGET_OFF="$CONF/atomterm/widget-off"
 BASHRC="$HOME/.bashrc"
 MARK_BEGIN="# >>> atomterm >>>"
 MARK_END="# <<< atomterm <<<"
@@ -144,8 +146,10 @@ anim_deps() {
   python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1"); gi.require_version("WebKit2", "4.1")' 2>/dev/null
 }
 
+# Um serviço só (atomterm-bg) desenha a animação e o painel de status; ele fica ativo se
+# qualquer um dos dois estiver ligado e reage sozinho aos arquivos anim-off / widget-off.
 anim_start() {
-  [[ -f $ANIM_OFF ]] && return 0
+  if [[ -f $ANIM_OFF && -f $WIDGET_OFF ]]; then anim_stop; return 0; fi
   if ! anim_deps; then
     info "Wallpaper animado precisa de: sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1"
     return 0
@@ -153,7 +157,7 @@ anim_start() {
   mkdir -p "$UNIT_DIR"
   cat > "$UNIT" <<UNITFILE
 [Unit]
-Description=ATOMTERM wallpaper animado (nucleo atomico)
+Description=ATOMTERM wallpaper animado e painel de status
 PartOf=graphical-session.target
 After=graphical-session.target
 
@@ -168,7 +172,8 @@ WantedBy=graphical-session.target
 UNITFILE
   systemctl --user daemon-reload
   systemctl --user enable --now atomterm-bg.service >/dev/null 2>&1
-  info "Wallpaper animado ATIVO (pausa sozinho na bateria)."
+  [[ -f $ANIM_OFF ]] || info "Wallpaper animado ATIVO (pausa sozinho na bateria)."
+  [[ -f $WIDGET_OFF ]] || info "Painel de status TERMLINK ativo no canto superior direito."
 }
 
 anim_stop() {
@@ -356,9 +361,12 @@ cmd_status() {
     info "LIGADO · variante: $(scheme_name "$(<"$STATE")")"
     [[ -f $BACKUP/criado-em ]] && info "Backup original de: $(<"$BACKUP/criado-em")"
     if systemctl --user is-active --quiet atomterm-bg.service 2>/dev/null; then
-      info "Wallpaper animado: ATIVO (pausa na bateria)"
+      if [[ -f $ANIM_OFF ]]; then info "Wallpaper animado: desligado"
+      elif [[ -f $CONF/atomterm/force-battery ]]; then info "Wallpaper animado: PAUSADO"
+      else info "Wallpaper animado: ATIVO (pausa na bateria)"; fi
+      [[ -f $WIDGET_OFF ]] && info "Painel de status: desligado" || info "Painel de status: ATIVO"
     else
-      info "Wallpaper animado: desligado"
+      info "Wallpaper animado e painel de status: desligados"
     fi
   else
     info "DESLIGADO"
@@ -374,10 +382,19 @@ case ${1:-help} in
   anim)
     case ${2:-} in
       on)  rm -f "$ANIM_OFF"; if is_on; then anim_start; else info "Ligue o tema primeiro: atomterm on"; fi ;;
-      off) mkdir -p "$(dirname "$ANIM_OFF")"; touch "$ANIM_OFF"; anim_stop; info "Wallpaper animado desligado (fica a imagem estática)." ;;
+      off) mkdir -p "$(dirname "$ANIM_OFF")"; touch "$ANIM_OFF"; is_on && anim_start; info "Wallpaper animado desligado (fica a imagem estática)." ;;
       pause)  mkdir -p "$CONF/atomterm"; touch "$CONF/atomterm/force-battery"; info "Animação congelada (atomterm anim resume para continuar)." ;;
       resume) rm -f "$CONF/atomterm/force-battery"; info "Animação liberada (continua se estiver na tomada)." ;;
       *)   die "use: atomterm anim on|off|pause|resume" ;;
+    esac ;;
+  widget)
+    case ${2:-} in
+      on)  rm -f "$WIDGET_OFF"; if is_on; then anim_start; else info "Ligue o tema primeiro: atomterm on"; fi ;;
+      off) mkdir -p "$(dirname "$WIDGET_OFF")"; touch "$WIDGET_OFF"; is_on && anim_start; info "Painel de status desligado." ;;
+      monitor)
+        if [[ ${3:-} =~ ^[0-9]+$ ]]; then echo "$3" > "$CONF/atomterm/widget-monitor"; info "Painel no monitor $3."
+        else rm -f "$CONF/atomterm/widget-monitor"; info "Painel no maior monitor (automático)."; fi ;;
+      *)   die "use: atomterm widget on|off|monitor [número]" ;;
     esac ;;
   tray)
     case ${2:-} in
@@ -392,5 +409,5 @@ case ${1:-help} in
       off)   gestures_off ;;
       *)     die "use: atomterm gestures setup|on|off" ;;
     esac ;;
-  *)      sed -n '2,10p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,11p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

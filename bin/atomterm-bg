@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""ATOMTERM BG — wallpaper animado para o COSMIC (Wayland).
+"""ATOMTERM BG — wallpaper animado e painel de status (TERMLINK) para o COSMIC (Wayland).
 
-Abre uma camada "layer-shell" atrás das janelas em cada monitor e desenha
-wallpaper/nucleus.html nela. Na bateria a animação congela no quadro atual
-(redesenhado em resolução total) e para de gastar CPU; na tomada ela continua.
+Abre camadas "layer-shell" atrás das janelas:
+  · animação ligada:   uma camada de tela cheia por monitor com wallpaper/nucleus.html
+                       e o painel de status sobreposto no canto (mesma janela: ordem garantida)
+  · animação desligada: só uma camada pequena no canto com o painel (sem WebKit)
+Na bateria (ou com a pausa do botão da barra) a animação congela no quadro atual e o painel
+atualiza a cada 10 s em vez de 2 s. Tudo reage na hora aos arquivos de ~/.config/atomterm:
+  anim-off · widget-off · widget-monitor (número do monitor) · force-battery (pausa) · state (variante)
 
 Requer: sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1
 """
+import importlib.machinery
+import importlib.util
 import os
 import sys
 from pathlib import Path
@@ -30,6 +36,20 @@ PAGE = ROOT / "wallpaper" / "nucleus.html"
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
 STATE = CONF / "state"
 POLL_SECONDS = 2
+WIDGET_FAST, WIDGET_SLOW = 2, 10               # segundos entre atualizações (tomada / bateria ou pausa)
+WIDGET_TOP, WIDGET_SIDE = 56, 32               # distância do canto superior direito (abaixo do painel)
+
+
+def load_widget_module():
+    path = str(ROOT / "bin" / "atomterm-widget")
+    loader = importlib.machinery.SourceFileLoader("atomterm_widget", path)
+    spec = importlib.util.spec_from_loader("atomterm_widget", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+widget_mod = load_widget_module()
 
 
 def on_ac_power() -> bool:
@@ -50,6 +70,15 @@ def variant() -> str:
         return "full"
 
 
+def layout():
+    """O que mostrar: (animação?, painel?, monitor do painel ou None = o maior)."""
+    try:
+        mon = int((CONF / "widget-monitor").read_text().strip())
+    except (OSError, ValueError):
+        mon = None
+    return (not (CONF / "anim-off").exists(), not (CONF / "widget-off").exists(), mon)
+
+
 def log(msg: str):
     print(f"atomterm-bg: {msg}", flush=True)
 
@@ -64,74 +93,123 @@ def run_js(view, code: str):
 class Background:
     def __init__(self):
         self.display = Gdk.Display.get_default()
-        self.windows = []
+        self.windows = []                          # (janela, webview ou None)
+        self.widgets = []
         self.rebuild_id = 0
+        self.tick_id = 0
         self.ac = on_ac_power()
         self.variant = variant()
-        log(f"início: {'tomada' if self.ac else 'bateria'}, {self.display.get_n_monitors()} monitor(es), variante {self.variant}")
+        self.layout = layout()
+        log(f"início: {'tomada' if self.ac else 'bateria'}, {self.display.get_n_monitors()} monitor(es), "
+            f"variante {self.variant}, animação {'sim' if self.layout[0] else 'não'}, painel {'sim' if self.layout[1] else 'não'}")
         self.build()
         self.display.connect("monitor-added", lambda *_: self.rebuild())
         self.display.connect("monitor-removed", lambda *_: self.rebuild())
         GLib.timeout_add_seconds(POLL_SECONDS, self.poll)
-        CONF.mkdir(parents=True, exist_ok=True)      # pausa pelo botão da barra: reage na hora
+        CONF.mkdir(parents=True, exist_ok=True)      # botão da barra e comandos: reage na hora
         self.monitor = Gio.File.new_for_path(str(CONF)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
         self.monitor.connect("changed", lambda *_: self.poll())
 
     def url(self) -> str:
         return f"{PAGE.as_uri()}?v={self.variant}&fps=12&scale=0.5"
 
-    def build(self):
-        self.ac = on_ac_power()                    # nunca confia no estado guardado ao recriar as janelas
-        for i in range(self.display.get_n_monitors()):
-            mon = self.display.get_monitor(i)
-            win = Gtk.Window()
-            visual = win.get_screen().get_rgba_visual()   # janela transparente: até a página desenhar,
-            if visual:                                    # aparece o wallpaper estático por baixo (sem preto)
-                win.set_visual(visual)
-            win.set_app_paintable(True)
-            GtkLayerShell.init_for_window(win)
-            GtkLayerShell.set_namespace(win, "atomterm-bg")
-            GtkLayerShell.set_layer(win, GtkLayerShell.Layer.BOTTOM)   # acima do wallpaper, abaixo das janelas
-            GtkLayerShell.set_monitor(win, mon)
+    def widget_monitor(self) -> int:
+        n = self.display.get_n_monitors()
+        want = self.layout[2]
+        if want is not None and 0 <= want < n:
+            return want
+        areas = [(g.width * g.height, i) for i in range(n)
+                 for g in [self.display.get_monitor(i).get_geometry()]]
+        return max(areas)[1] if areas else 0
+
+    def layer_window(self, mon, full: bool):
+        win = Gtk.Window()
+        visual = win.get_screen().get_rgba_visual()    # transparente: até a página desenhar,
+        if visual:                                     # aparece o wallpaper estático por baixo (sem preto)
+            win.set_visual(visual)
+        win.set_app_paintable(True)
+        GtkLayerShell.init_for_window(win)
+        GtkLayerShell.set_namespace(win, "atomterm-bg")
+        GtkLayerShell.set_layer(win, GtkLayerShell.Layer.BOTTOM)      # acima do wallpaper, abaixo das janelas
+        GtkLayerShell.set_monitor(win, mon)
+        GtkLayerShell.set_exclusive_zone(win, -1)                     # ignora o espaço do painel
+        GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+        if full:
             for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
                          GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
                 GtkLayerShell.set_anchor(win, edge, True)
-            GtkLayerShell.set_exclusive_zone(win, -1)                  # ignora o espaço do painel
-            GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
-            win.set_accept_focus(False)
+        else:                                                          # só o painel, no canto
+            GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.TOP, True)
+            GtkLayerShell.set_anchor(win, GtkLayerShell.Edge.RIGHT, True)
+            GtkLayerShell.set_margin(win, GtkLayerShell.Edge.TOP, WIDGET_TOP)
+            GtkLayerShell.set_margin(win, GtkLayerShell.Edge.RIGHT, WIDGET_SIDE)
+        win.set_accept_focus(False)
+        if HAVE_CAIRO:                                                 # cliques passam direto
+            win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
+        return win
 
-            view = WebKit2.WebView()
-            view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
-            s = view.get_settings()
-            s.set_enable_write_console_messages_to_stdout(False)
-            s.set_enable_webgl(False)
-            s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
-            view.connect("context-menu", lambda *_: True)             # sem menu de botão direito
-            view.connect("load-changed", self.on_load)                 # reaplica congelado/animado ao terminar de carregar
-            win.add(view)
-            if HAVE_CAIRO:                                             # cliques passam direto
-                win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
-            self.windows.append((win, view))
+    def new_widget(self):
+        w = widget_mod.StatusWidget(self.variant)
+        w.update()
+        self.widgets.append(w)
+        return w
+
+    def build(self):
+        self.ac = on_ac_power()                    # nunca confia no estado guardado ao recriar as janelas
+        anim, show_widget, _ = self.layout
+        wmon = self.widget_monitor()
+        for i in range(self.display.get_n_monitors()):
+            mon = self.display.get_monitor(i)
+            here = show_widget and i == wmon
+            if anim:
+                win = self.layer_window(mon, full=True)
+                view = WebKit2.WebView()
+                view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
+                s = view.get_settings()
+                s.set_enable_write_console_messages_to_stdout(False)
+                s.set_enable_webgl(False)
+                s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+                view.connect("context-menu", lambda *_: True)         # sem menu de botão direito
+                view.connect("load-changed", self.on_load)             # reaplica congelado/animado ao carregar
+                overlay = Gtk.Overlay()
+                overlay.add(view)
+                if here:
+                    w = self.new_widget()
+                    w.set_halign(Gtk.Align.END)
+                    w.set_valign(Gtk.Align.START)
+                    w.set_margin_top(WIDGET_TOP)
+                    w.set_margin_end(WIDGET_SIDE)
+                    overlay.add_overlay(w)
+                win.add(overlay)
+                self.windows.append((win, view))
+            elif here:
+                win = self.layer_window(mon, full=False)
+                win.add(self.new_widget())
+                self.windows.append((win, None))
         self.apply(reload=True)
+        self.schedule_widgets()
 
-    def rebuild(self):
-        """Vários eventos de monitor seguidos (comum no login) viram uma recriação só."""
+    def rebuild(self, delay=800):
+        """Vários eventos seguidos (comum no login) viram uma recriação só."""
         if self.rebuild_id:
             GLib.source_remove(self.rebuild_id)
-        self.rebuild_id = GLib.timeout_add(800, self._rebuild_now)
+        self.rebuild_id = GLib.timeout_add(delay, self._rebuild_now)
 
     def _rebuild_now(self):
         self.rebuild_id = 0
-        log(f"monitores mudaram: agora {self.display.get_n_monitors()}; recriando camadas")
+        log(f"recriando camadas: {self.display.get_n_monitors()} monitor(es), "
+            f"animação {'sim' if self.layout[0] else 'não'}, painel {'sim' if self.layout[1] else 'não'}")
         for win, _ in self.windows:
-            win.destroy()
-        self.windows = []
+            win.destroy()                              # destrói o WebView junto (libera a memória do WebKit)
+        self.windows, self.widgets = [], []
         self.build()
         return False
 
     def apply(self, reload: bool):
         for win, view in self.windows:
             win.show_all()
+            if view is None:
+                continue
             if reload:                                   # início ou troca de variante
                 view.load_uri(self.url() + ("" if self.ac else "&paused=1"))
             else:                                        # só mudou a energia: congela ou continua
@@ -141,13 +219,33 @@ class Background:
         if event == WebKit2.LoadEvent.FINISHED:
             run_js(view, "atomResume()" if self.ac else "atomPause()")
 
+    def schedule_widgets(self):
+        if self.tick_id:
+            GLib.source_remove(self.tick_id)
+            self.tick_id = 0
+        if self.widgets:
+            self.tick_id = GLib.timeout_add_seconds(WIDGET_FAST if self.ac else WIDGET_SLOW, self.tick)
+
+    def tick(self):
+        for w in self.widgets:
+            w.update()
+        return True
+
     def poll(self):
-        ac, v = on_ac_power(), variant()
+        ac, v, lay = on_ac_power(), variant(), layout()
+        if lay != self.layout:
+            self.layout = lay
+            self.rebuild(delay=150)
+            return True
         if ac != self.ac or v != self.variant:
             reload = v != self.variant
             self.ac, self.variant = ac, v
-            log(f"{'tomada → animação ligada' if ac else 'bateria → animação congelada'} (variante {v})")
+            log(f"{'tomada → animação ligada' if ac else 'bateria/pausa → animação congelada'} (variante {v})")
+            for w in self.widgets:
+                w.set_variant(v)
+                w.update()
             self.apply(reload)
+            self.schedule_widgets()
         return True
 
 

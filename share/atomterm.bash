@@ -21,6 +21,58 @@ _AT_FG="$(_at_rgb 0)"; _AT_AC="$(_at_rgb 3)"; _AT_HI="$(_at_rgb 6)"; _AT_WN="$(_
 PS1="\[${_AT_DM}\]┌─[\[${_AT_AC}\]☢ \u@\h\[${_AT_DM}\]]─[\[${_AT_HI}\]\w\[${_AT_DM}\]]\n└─\[${_AT_AC}\]▶\[${_AT_FG}\] "
 PS2="\[${_AT_DM}\]  …\[${_AT_FG}\] "
 
+# ---------- Cores das ferramentas de terminal (somem junto com o bloco do .bashrc no off) ----------
+_at_sgr() { printf '38;2;%s;%s;%s' "${_at_c[$1]}" "${_at_c[$1+1]}" "${_at_c[$1+2]}"; }
+_AT_S_FG="$(_at_sgr 0)"; _AT_S_AC="$(_at_sgr 3)"; _AT_S_HI="$(_at_sgr 6)"; _AT_S_WN="$(_at_sgr 9)"; _AT_S_DM="$(_at_sgr 12)"
+# ls: pastas no destaque, executáveis em fósforo, compactados/pacotes em âmbar, mídia no tom claro
+_at_arch='*.tar=*.tgz=*.zip=*.gz=*.xz=*.zst=*.bz2=*.7z=*.rar=*.deb=*.rpm=*.AppImage=*.iso'
+_at_media='*.png=*.jpg=*.jpeg=*.gif=*.svg=*.webp=*.mp3=*.ogg=*.oga=*.wav=*.flac=*.mp4=*.mkv=*.webm'
+LS_COLORS="rs=0:di=01;${_AT_S_AC}:ln=${_AT_S_HI}:ex=01;${_AT_S_FG}:fi=0:pi=${_AT_S_WN}:so=${_AT_S_WN}:bd=01;${_AT_S_WN}:cd=01;${_AT_S_WN}:or=01;38;2;255;90;90:mi=01;38;2;255;90;90:su=01;${_AT_S_WN}:sg=01;${_AT_S_WN}:tw=01;${_AT_S_AC}:ow=01;${_AT_S_AC}:st=01;${_AT_S_AC}"
+LS_COLORS+=":$(sed "s/=/=01;${_AT_S_WN}:/g; s/\$/=01;${_AT_S_WN}/" <<<"$_at_arch")"
+LS_COLORS+=":$(sed "s/=/=${_AT_S_HI}:/g; s/\$/=${_AT_S_HI}/" <<<"$_at_media")"
+export LS_COLORS
+unset _at_arch _at_media
+# grep e mensagens do compilador
+export GREP_COLORS="ms=01;${_AT_S_AC}:mc=01;${_AT_S_AC}:sl=:cx=:fn=${_AT_S_DM}:ln=${_AT_S_FG}:bn=${_AT_S_FG}:se=${_AT_S_DM}"
+export GCC_COLORS="error=01;38;2;255;90;90:warning=01;${_AT_S_WN}:note=01;${_AT_S_AC}:caret=01;${_AT_S_FG}:locus=01;${_AT_S_HI}:quote=01;${_AT_S_FG}"
+# man/less: títulos no destaque, termos sublinhados em fósforo, barra de status apagada
+export MANROFFOPT="-c"                              # groff 1.23: volta aos códigos que o LESS_TERMCAP entende
+export LESS_TERMCAP_md=$'\e[1;'"${_AT_S_AC}m" LESS_TERMCAP_me=$'\e[0m'
+export LESS_TERMCAP_us=$'\e[4;'"${_AT_S_FG}m" LESS_TERMCAP_ue=$'\e[0m'
+export LESS_TERMCAP_so=$'\e[1;'"${_AT_S_WN}m" LESS_TERMCAP_se=$'\e[0m'
+# git: cores por variáveis de ambiente (não toca no ~/.gitconfig); soma às que já existirem
+_at_git() { local i=${GIT_CONFIG_COUNT:-0}; export "GIT_CONFIG_KEY_$i=$1" "GIT_CONFIG_VALUE_$i=$2"; export GIT_CONFIG_COUNT=$((i + 1)); }
+_at_hex() { printf '#%02x%02x%02x' "${_at_c[$1]}" "${_at_c[$1+1]}" "${_at_c[$1+2]}"; }
+if [[ -z $_AT_GIT_DONE ]]; then
+  export _AT_GIT_DONE=1                             # subshells herdam: não duplica
+  _at_git color.diff.meta "$(_at_hex 12) bold"; _at_git color.diff.frag "$(_at_hex 3)"
+  _at_git color.diff.new "$(_at_hex 0)";        _at_git color.diff.old "#ff5a5a"
+  _at_git color.diff.commit "$(_at_hex 9)";     _at_git color.status.added "$(_at_hex 0)"
+  _at_git color.status.changed "$(_at_hex 9)";  _at_git color.status.untracked "$(_at_hex 12)"
+  _at_git color.branch.current "$(_at_hex 0) bold"; _at_git color.branch.local "$(_at_hex 3)"
+  _at_git color.branch.remote "$(_at_hex 6)";   _at_git color.decorate.HEAD "$(_at_hex 9) bold"
+  _at_git color.decorate.branch "$(_at_hex 0)"; _at_git color.decorate.remoteBranch "$(_at_hex 3)"
+  _at_git color.decorate.tag "$(_at_hex 9)"
+fi
+unset -f _at_git _at_hex
+# nano: barras e seleção nas cores do tema (mantém o realce de sintaxe do sistema)
+_at_nanorc="${XDG_DATA_HOME:-$HOME/.local/share}/atomterm/nanorc"
+if command -v nano >/dev/null; then
+  if [[ ! -f $_at_nanorc || $_AT_STATE -nt $_at_nanorc ]]; then
+    mkdir -p "${_at_nanorc%/*}"
+    _at_h() { printf '#%x%x%x' $((${_at_c[$1]}/17)) $((${_at_c[$1+1]}/17)) $((${_at_c[$1+2]}/17)); }
+    printf '%s\n' "# gerado pelo ATOMTERM ($_AT_VARIANT)" 'include "/usr/share/nano/*.nanorc"' \
+      "set titlecolor bold,#000,$(_at_h 3)" "set statuscolor bold,#000,$(_at_h 0)" \
+      "set promptcolor bold,#000,$(_at_h 9)" "set errorcolor bold,#fff,#a22" \
+      "set selectedcolor #000,$(_at_h 3)" "set numbercolor $(_at_h 12)" "set keycolor $(_at_h 0)" \
+      "set functioncolor $(_at_h 6)" "set stripecolor ,#123" "set scrollercolor $(_at_h 3)" \
+      'set linenumbers' 'set indicator' > "$_at_nanorc"
+    unset -f _at_h
+  fi
+  alias nano="nano --rcfile=$_at_nanorc"
+fi
+unset _at_nanorc
+
 # ---------- Animação de boot (uma vez por janela de terminal) ----------
 _at_type() {            # imprime um texto "digitado", em blocos para ser rápido
   local s="$1" i step=3

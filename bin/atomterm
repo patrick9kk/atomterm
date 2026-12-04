@@ -10,6 +10,7 @@
 #   atomterm tray on|off                 botão na barra superior para pausar a animação
 #   atomterm widget on|off|monitor [n]   painel de status TERMLINK na área de trabalho
 #   atomterm sounds on|off|test          sons do tema (CRT, Geiger, rádio)
+#   atomterm kbd on|off                  teclado RGB do Predator nas cores do tema
 #   atomterm font mono|sans              interface em fonte de terminal (padrão) ou normal
 #   atomterm login preview               bloqueia a sessão para ver o visual da tela de login
 #   atomterm boot build|setup|remove|status|test   tela de boot (Plymouth; setup/remove pedem sudo)
@@ -330,6 +331,48 @@ sounds_test() {
   done
 }
 
+# ---------- teclado RGB do Acer Predator (se o predator-control estiver instalado) ----------
+KBD_HELPER=/usr/local/libexec/predator-helper
+KBD_STATE=/etc/predator-control.json
+KBD_OFF="$CONF/atomterm/kbd-off"
+
+kbd_available() { [[ -x $KBD_HELPER && -r $KBD_STATE ]] && command -v pkexec >/dev/null; }
+kbd_run() { timeout 15 pkexec "$KBD_HELPER" "$@" </dev/null >/dev/null 2>&1; }   # nunca fica preso pedindo senha
+
+apply_kbd() {
+  kbd_available || return 0
+  [[ -f $KBD_OFF ]] && return 0
+  if [[ ! -e $BACKUP/kbd.json ]]; then   # modo, cores e brilho originais, guardados uma única vez
+    python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("kb") or {"type": "off"}))' \
+      "$KBD_STATE" > "$BACKUP/kbd.json" 2>/dev/null || { rm -f "$BACKUP/kbd.json"; return 0; }
+  fi
+  local z
+  case $1 in
+    cherenkov) z=(1a5cff 2e9bff 2e9bff 1a5cff) ;;
+    robco)     z=(1f9e52 3dff7a 3dff7a 1f9e52) ;;
+    *)         z=(2e9bff 3dff7a 3dff7a 2e9bff) ;;      # interface azul nas pontas, fósforo no meio
+  esac
+  kbd_run kb-static 100 "${z[@]}" || info "Não consegui mudar a cor do teclado (predator-helper/pkexec)."
+}
+
+restore_kbd() {   # antes do restore(), que apaga o backup
+  [[ -f $BACKUP/kbd.json ]] && kbd_available || return 0
+  local args
+  args="$(python3 - "$BACKUP/kbd.json" <<'PY'
+import json, sys
+k = json.load(open(sys.argv[1]))
+if k.get("type") == "static":
+    print("kb-static", k.get("brightness", 100), *k["zones"])
+elif k.get("type") == "effect":
+    print("kb-effect", k["mode"], k["speed"], k["brightness"], k["direction"], k["color"])
+else:
+    print("kb-off")
+PY
+)" || return 0
+  # shellcheck disable=SC2086
+  kbd_run $args || info "Não consegui devolver a cor original do teclado; ela continua no Predator Control."
+}
+
 # ---------- tela de boot: Plymouth (fase 6) ----------
 # Tudo o que não precisa de root (gerar e validar o tema) roda antes; o resto é um único bloco com sudo,
 # com backup do initrd e da escolha de tema, conferência do initramfs e reversão automática.
@@ -348,8 +391,30 @@ boot_build() {
   rm -rf "$BOOT_BUILD.new"
   "$ROOT/bin/atomterm-plymouth" build "$v" "$BOOT_BUILD.new" >/dev/null || die "falha ao gerar a tela de boot"
   "$ROOT/bin/atomterm-plymouth" check "$BOOT_BUILD.new" || die "a tela de boot gerada não passou na verificação"
+  boot_vtrgb "$v" "$BOOT_BUILD.new/vtrgb" || die "falha ao gerar a paleta do console"
   rm -rf "$BOOT_BUILD"; mv "$BOOT_BUILD.new" "$BOOT_BUILD"
   info "Tela de boot pronta em $BOOT_BUILD ($(du -sh "$BOOT_BUILD" | cut -f1)). Prévia: $ROOT/preview/boot.html?dir=$BOOT_BUILD&v=$v"
+}
+
+# paleta do console de texto (TTY) no formato do setvtrgb: 3 linhas (R, G, B) com 16 valores
+boot_vtrgb() {
+  python3 - "$ROOT/share/term-schemes.ron" "$(scheme_name "$1")" "$2" <<'PY'
+import re, sys
+src, name, out = sys.argv[1:]
+text = open(src).read()
+block = text[text.index(f'name: "{name}"'):]
+block = block[:block.index("dim:")]
+get = lambda k, s=block: re.search(rf'\b{k}: "#([0-9A-Fa-f]{{6}})"', s).group(1)
+normal = block[block.index("normal:"):block.index("bright:")]
+bright = block[block.index("bright:"):]
+order = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+cols = [get(c, normal) for c in order] + [get(c, bright) for c in order]
+cols[0] = get("background")            # fundo do console = fundo do tema
+cols[7] = get("foreground")            # texto padrão do console (cor 7) = fósforo da variante
+cols[15] = get("bright_foreground")
+rgb = [[int(c[i:i + 2], 16) for c in cols] for i in (0, 2, 4)]
+open(out, "w").write("\n".join(",".join(str(v) for v in row) for row in rgb) + "\n")
+PY
 }
 
 # script que roda como root (recebe: pasta do tema gerado e a ação). Revisado para:
@@ -372,8 +437,20 @@ in_initrd() {   # todos os padrões precisam estar no initramfs; lista uma vez, 
   for p in "$@"; do grep -qF -- "$p" <<<"$l" || return 1; done
 }
 
+VT=/usr/local/share/atomterm/vtrgb
+vt_undo() {   # paleta do console de volta à original
+  update-alternatives --remove vtrgb "$VT" >/dev/null 2>&1 || true
+  if [[ -f $BAK/vtrgb-alternative ]] && grep -q '^Status: manual' "$BAK/vtrgb-alternative"; then
+    prev=$(sed -n 's/^Value: //p' "$BAK/vtrgb-alternative")
+    if [[ -e $prev ]]; then update-alternatives --set vtrgb "$prev" || true; fi
+  fi
+  rm -f "$VT"; rmdir /usr/local/share/atomterm 2>/dev/null || true
+  setvtrgb /etc/vtrgb >/dev/null 2>&1 || true
+}
+
 undo() {   # volta ao tema anterior e regenera o initramfs
   say "Revertendo para o tema anterior..."
+  vt_undo
   update-alternatives --remove default.plymouth "$PLY" >/dev/null 2>&1 || true
   if [[ -f $BAK/alternative ]] && grep -q '^Status: manual' "$BAK/alternative"; then
     prev=$(sed -n 's/^Value: //p' "$BAK/alternative")
@@ -417,6 +494,14 @@ if [[ $ACTION == setup ]]; then
   rm -rf "$DST"; mv "$DST.new" "$DST"
   update-alternatives --install "$THEMES/default.plymouth" default.plymouth "$PLY" 100 >/dev/null
   update-alternatives --set default.plymouth "$PLY"
+  if [[ -f $SRC/vtrgb && ! -L $SRC/vtrgb ]] && [[ $(wc -l < "$SRC/vtrgb") -eq 3 ]]; then   # cores do console de texto
+    [[ -f $BAK/vtrgb-alternative ]] || { update-alternatives --query vtrgb > "$BAK/.vt.tmp" && mv -f "$BAK/.vt.tmp" "$BAK/vtrgb-alternative"; }
+    install -D -m 644 "$SRC/vtrgb" "$VT"
+    update-alternatives --install /etc/vtrgb vtrgb "$VT" 100 >/dev/null
+    update-alternatives --set vtrgb "$VT"
+    setvtrgb /etc/vtrgb >/dev/null 2>&1 || true
+    say "Console de texto (TTY) nas cores do tema."
+  fi
   say "Regenerando o initramfs (pode levar 1–2 minutos; não desligue o computador)..."
   if update-initramfs -u -k "$KVER" && in_initrd 'themes/atomterm/atomterm.script' 'themes/atomterm/bg.png' 'plymouth/script.so'; then
     STAGE=2
@@ -429,7 +514,7 @@ elif [[ $ACTION == remove ]]; then
   trap '' INT HUP TERM QUIT
   undo
   if in_initrd 'themes/atomterm/'; then say "Atenção: o initramfs ainda contém o tema ATOMTERM"; exit 1; fi
-  rm -f "$BAK"/initrd.img-* "$BAK/alternative"; rmdir "$BAK" /var/backups/atomterm 2>/dev/null || true
+  rm -f "$BAK"/initrd.img-* "$BAK/alternative" "$BAK/vtrgb-alternative"; rmdir "$BAK" /var/backups/atomterm 2>/dev/null || true
   say "Tela de boot original restaurada."
   trap - INT HUP TERM QUIT
 fi
@@ -538,6 +623,7 @@ apply() {
   apply_terminal "$v"
   apply_icons_cursors "$v"                       # antes do tema, que passa a apontar para os ícones
   apply_sounds
+  apply_kbd "$v"
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   bashrc_add
 }
@@ -571,6 +657,7 @@ cmd_off() {
   rm -f "$CONF/atomterm/force-battery"
   restore_cursor
   restore_sounds
+  restore_kbd
   restore
   remove_icons_cursors
   bashrc_remove
@@ -620,6 +707,13 @@ case ${1:-help} in
       test)   boot_test ;;
       *)      die "use: atomterm boot build|setup [variante] [--dry-run]|remove|status|test" ;;
     esac ;;
+  kbd)
+    case ${2:-} in
+      on)  rm -f "$KBD_OFF"; kbd_available || die "predator-helper não encontrado"; is_on && apply_kbd "$(<"$STATE")"; info "Teclado nas cores do tema." ;;
+      off) is_on && restore_kbd; [[ -f $BACKUP/kbd.json ]] && rm -f "$BACKUP/kbd.json"
+           mkdir -p "$CONF/atomterm"; touch "$KBD_OFF"; info "Teclado de volta às cores originais." ;;
+      *)   die "use: atomterm kbd on|off" ;;
+    esac ;;
   font)
     case ${2:-} in
       mono) rm -f "$CONF/atomterm/font-sans"; is_on && python3 "$ROOT/bin/atomterm-theme" "$(<"$STATE")" "$COSMIC" >/dev/null; info "Interface em fonte monoespaçada (estilo terminal)." ;;
@@ -666,5 +760,5 @@ case ${1:-help} in
       off)   gestures_off ;;
       *)     die "use: atomterm gestures setup|on|off" ;;
     esac ;;
-  *)      sed -n '2,15p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,16p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

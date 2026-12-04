@@ -95,6 +95,12 @@ e o brilho azul da **radiação Cherenkov**.
   - O COSMIC toca alguns sons com caminho fixo em `/usr/share/sounds` (volume, bateria fraca);
     esses continuam os do sistema.
 
+- **Ferramentas de terminal:** `ls` (pastas no destaque, executáveis em fósforo, compactados em âmbar),
+  `grep`, mensagens do compilador, páginas de `man`, `git` (diff, status, branches, log; por variáveis de
+  ambiente, sem tocar no `~/.gitconfig`) e `nano` (barras, seleção e números de linha) nas cores da variante.
+  Tudo vem do bloco do `.bashrc`, então some no `off`.
+- **Teclado RGB do Acer Predator** (se o `predator-control` estiver instalado): as 4 zonas nas cores da
+  variante. O `off` devolve o modo, as cores e o brilho originais. `atomterm kbd off` desliga só isso.
 - **Tela de boot (fase 6):** tema Plymouth com o módulo `script`.
   - Fundo de prancha de engenharia, núcleo em ASCII girando (24 quadros em laço) e
     "INICIALIZANDO REATOR..." com cursor piscando.
@@ -111,6 +117,8 @@ e o brilho azul da **radiação Cherenkov**.
     atomterm boot test           # opcional, numa TTY (Ctrl+Alt+F3): mostra o splash sem reiniciar
     atomterm boot remove         # volta para a tela de boot original (pede sudo)
     ```
+    O `setup` também deixa o **console de texto (TTY)** com fundo escuro e texto de fósforo (paleta do
+    `setvtrgb`, via `update-alternatives vtrgb`), desfeito pelo `remove`.
     O `setup` guarda uma cópia do initrd e da escolha de tema em `/var/backups/atomterm/boot`.
     Ele confere se o tema entrou no initramfs e, se algo falhar, **reverte sozinho**. Não mexe nos
     parâmetros do kernel nem no carregador de boot.

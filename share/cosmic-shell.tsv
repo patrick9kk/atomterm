@@ -12,3 +12,4 @@ com.system76.CosmicEdit/v1/highlight_current_line	true
 com.system76.CosmicEdit/v1/line_numbers	true
 com.system76.CosmicTerm/v1/font_name	"Fira Mono"
 com.system76.CosmicTerm/v1/use_bright_bold	true
+com.system76.CosmicComp/v1/appearance_settings	(clip_floating_windows: true, clip_tiled_windows: true, shadow_tiled_windows: false)

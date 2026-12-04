@@ -2,8 +2,8 @@
 """ATOMTERM BG — wallpaper animado para o COSMIC (Wayland).
 
 Abre uma camada "layer-shell" atrás das janelas em cada monitor e desenha
-wallpaper/nucleus.html nela. Na bateria a camada some e a página para de
-desenhar, deixando aparecer o wallpaper estático do COSMIC por baixo.
+wallpaper/nucleus.html nela. Na bateria a animação congela no quadro atual
+(redesenhado em resolução total) e para de gastar CPU; na tomada ela continua.
 
 Requer: sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1
 """
@@ -34,6 +34,8 @@ POLL_SECONDS = 3
 
 def on_ac_power() -> bool:
     """True se estiver na tomada (ou se o computador não tiver bateria)."""
+    if (CONF / "force-battery").exists():        # simulação / pausa manual
+        return False
     mains = [p for p in Path("/sys/class/power_supply").glob("*") if (p / "type").exists()
              and (p / "type").read_text().strip() == "Mains"]
     if not mains:
@@ -46,6 +48,13 @@ def variant() -> str:
         return STATE.read_text().strip() or "full"
     except OSError:
         return "full"
+
+
+def run_js(view, code: str):
+    try:
+        view.evaluate_javascript(code, -1, None, None, None, None, None)
+    except (AttributeError, TypeError):
+        view.run_javascript(code, None, None, None)
 
 
 class Background:
@@ -88,7 +97,7 @@ class Background:
             if HAVE_CAIRO:                                             # cliques passam direto
                 win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
             self.windows.append((win, view))
-        self.apply()
+        self.apply(reload=True)
 
     def rebuild(self):
         for win, _ in self.windows:
@@ -96,21 +105,21 @@ class Background:
         self.windows = []
         GLib.timeout_add(500, lambda: (self.build(), False)[1])
 
-    def apply(self):
+    def apply(self, reload: bool):
         for win, view in self.windows:
-            if self.ac:
-                view.load_uri(self.url())
-                win.show_all()
-            else:
-                view.load_uri("about:blank")     # para de desenhar: zero CPU na bateria
-                win.hide()
+            win.show_all()
+            if reload:                                   # início ou troca de variante
+                view.load_uri(self.url() + ("" if self.ac else "&paused=1"))
+            else:                                        # só mudou a energia: congela ou continua
+                run_js(view, "atomResume()" if self.ac else "atomPause()")
 
     def poll(self):
         ac, v = on_ac_power(), variant()
         if ac != self.ac or v != self.variant:
+            reload = v != self.variant
             self.ac, self.variant = ac, v
-            print(f"atomterm-bg: {'tomada → animação ligada' if ac else 'bateria → imagem estática'} (variante {v})", flush=True)
-            self.apply()
+            print(f"atomterm-bg: {'tomada → animação ligada' if ac else 'bateria → animação congelada'} (variante {v})", flush=True)
+            self.apply(reload)
         return True
 
 

@@ -9,7 +9,8 @@ const q = new URLSearchParams(location.search);
 let V = q.get('v') || 'full';
 const STILL = q.has('still');
 const FPS = +q.get('fps') || 30;                    // o wallpaper do desktop usa 12
-const SCALE = +q.get('scale') || 1;                 // <1 desenha os caracteres em resolução menor (economiza CPU)
+const SCALE = +q.get('scale') || 1;
+let PAUSED = q.has('paused');                       // congelado: um quadro nítido e nenhum redesenho                 // <1 desenha os caracteres em resolução menor (economiza CPU)
 
 /* ---------- paletas: cada lista é um gradiente escuro → claro ---------- */
 const PAL = {
@@ -56,7 +57,7 @@ function resize() {
   const dpr = devicePixelRatio || 1;
   const fw = +q.get('w'), fh = +q.get('h');                 // tamanho fixo (exportação)
   const GW = fw || innerWidth * dpr, GH = fh || innerHeight * dpr;
-  const k = STILL ? 1 : SCALE;
+  const k = (STILL || PAUSED) ? 1 : SCALE;
   W = cv.width = Math.round(GW * k); H = cv.height = Math.round(GH * k);
   CH = Math.max(4, Math.round(H / 115));         // ~115 linhas de caracteres em qualquer tela
   CW = Math.round(CH * 0.6);
@@ -176,10 +177,10 @@ function put(i, z, ch, c) {
 
 let last = 0;
 function frame(ms) {
-  if (!STILL) requestAnimationFrame(frame);
-  if (!STILL && ms - last < 1000 / FPS) return;    // limita os quadros por segundo
+  if (!STILL && !PAUSED) requestAnimationFrame(frame);
+  if (!STILL && !PAUSED && ms - last < 1000 / FPS) return;    // limita os quadros por segundo
   last = ms;
-  const t = STILL ? 4.2 : ms / 1000;
+  const t = STILL ? 4.2 : (PAUSED ? performance.now() : ms) / 1000;
   const P = PAL[V] || PAL.full;
   const n = COLS * ROWS;
   zb.fill(-1e9); chars.fill(0);
@@ -305,4 +306,14 @@ STILL ? frame(0) : requestAnimationFrame(frame);
 
 /* permite que a prévia troque a variante sem recarregar */
 addEventListener('message', e => { if (e.data && PAL[e.data.variant]) V = e.data.variant; });
+
+/* pausa/retomada chamadas pelo atomterm-bg (bateria / tomada) */
+window.atomPause = () => {
+  if (PAUSED) return;
+  PAUSED = true; resize(); frame(performance.now());   // redesenha o quadro atual em resolução total e para
+};
+window.atomResume = () => {
+  if (!PAUSED) return;
+  PAUSED = false; resize(); requestAnimationFrame(frame);
+};
 </script></body></html>

@@ -5,7 +5,7 @@
 #   atomterm off                         desliga e restaura tudo
 #   atomterm status                      mostra o estado
 #   atomterm pip                         abre o painel de pulso animado
-#   atomterm anim on|off                 liga/desliga o wallpaper animado (na bateria fica estático)
+#   atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -221,7 +221,9 @@ case ${1:-help} in
     case ${2:-} in
       on)  rm -f "$ANIM_OFF"; if is_on; then anim_start; else info "Ligue o tema primeiro: atomterm on"; fi ;;
       off) mkdir -p "$(dirname "$ANIM_OFF")"; touch "$ANIM_OFF"; anim_stop; info "Wallpaper animado desligado (fica a imagem estática)." ;;
-      *)   die "use: atomterm anim on|off" ;;
+      pause)  mkdir -p "$CONF/atomterm"; touch "$CONF/atomterm/force-battery"; info "Animação congelada (atomterm anim resume para continuar)." ;;
+      resume) rm -f "$CONF/atomterm/force-battery"; info "Animação liberada (continua se estiver na tomada)." ;;
+      *)   die "use: atomterm anim on|off|pause|resume" ;;
     esac ;;
   *)      sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

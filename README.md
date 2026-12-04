@@ -27,11 +27,11 @@ e o brilho azul da **radiação Cherenkov**.
   medidores reais), SIS, RÁDIO (osciloscópio) e MAPA (radar).
 - **Wallpaper** gerado por código para cada variante.
 - **Backup automático:** o `atomterm off` restaura exatamente as configurações originais.
-
 - **Wallpaper animado:** núcleo atômico 3D desenhado só com letras e símbolos, com órbitas
   coloridas, sobre uma malha azul de prancha de engenharia (`wallpaper/nucleus.html`).
   Roda atrás das janelas em todos os monitores via `bin/atomterm-bg` (GTK + layer-shell + WebKit),
-  como serviço do systemd. **Na bateria ele pausa** e fica um quadro estático do núcleo.
+  como serviço do systemd. **Na bateria a animação congela** no quadro atual, redesenhado em
+  resolução total, e o consumo de CPU cai a zero. Na tomada ela continua de onde parou.
   Gasta cerca de 0,2 núcleo de CPU por monitor na tomada (12 quadros/s).
 
 ### Em desenvolvimento
@@ -64,7 +64,7 @@ atomterm switch <variante>           troca a variante
 atomterm off                         desliga e restaura tudo
 atomterm status                      mostra o estado
 atomterm pip                         abre o painel de pulso animado
-atomterm anim on|off                 liga/desliga o wallpaper animado (na bateria fica estático)
+atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
 ```
 
 ## Como funciona
@@ -75,7 +75,7 @@ atomterm anim on|off                 liga/desliga o wallpaper animado (na bateri
 | `bin/atomterm-pip` | Painel de pulso animado (Python, só biblioteca padrão) |
 | `share/atomterm.bash` | Prompt e animação de boot, carregados pelo `~/.bashrc` |
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
-| `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e pausa na bateria |
+| `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e congela na bateria |
 | `wallpaper/nucleus.html` | Wallpaper animado (núcleo em ASCII + malha de engenharia) |
 | `build-wallpapers.sh`, `wallpaper/export-nucleus.sh` | Exportam quadros estáticos do núcleo |
 | `preview/index.html` | Prévia interativa da área de trabalho, para validar o visual antes de aplicar |

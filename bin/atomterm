@@ -10,6 +10,7 @@
 #   atomterm tray on|off                 botão na barra superior para pausar a animação
 #   atomterm widget on|off|monitor [n]   painel de status TERMLINK na área de trabalho
 #   atomterm sounds on|off|test          sons do tema (CRT, Geiger, rádio)
+#   atomterm chrome                      gera o tema do Chrome e mostra como instalar
 #   atomterm kbd on|off                  teclado RGB do Predator nas cores do tema
 #   atomterm font mono|sans              interface em fonte de terminal (padrão) ou normal
 #   atomterm login preview               bloqueia a sessão para ver o visual da tela de login
@@ -340,6 +341,104 @@ restore_vscode() {   # antes do restore(), que apaga o backup
   code --uninstall-extension atomterm.atomterm-theme >/dev/null 2>&1 || true
 }
 
+# ---------- Google Chrome: tema gerado (instalação manual: o Chrome não permite automatizar) ----------
+CHROME_THEME="$DATA/chrome-theme"
+
+apply_chrome() {   # gera/atualiza o tema; se já estiver carregado no Chrome, basta clicar em "Recarregar"
+  command -v google-chrome >/dev/null || return 0
+  mkdir -p "$CHROME_THEME"
+  cp -f "$DATA/wallpapers/atomterm-$1.png" "$CHROME_THEME/ntp.png" 2>/dev/null || true
+  python3 - "$1" "$CHROME_THEME/manifest.json" <<'PY'
+import json, sys
+v, out = sys.argv[1:]
+P = {   # moldura, barra, aba ativa/texto, texto inativo, destaque, fundo da nova aba
+    "full":      ((2, 10, 16), (12, 20, 26), (61, 255, 122), (120, 170, 150), (46, 155, 255), (2, 10, 16)),
+    "cherenkov": ((2, 8, 20), (10, 18, 32), (127, 212, 255), (110, 150, 180), (46, 155, 255), (2, 8, 20)),
+    "robco":     ((2, 10, 4), (10, 22, 12), (61, 255, 122), (110, 170, 120), (51, 204, 102), (2, 10, 4)),
+}[v]
+frame, bar, text, dim, accent, ntp = P
+m = {"manifest_version": 3, "name": f"ATOMTERM ({v})", "version": "1.0",
+     "description": "Tema retrô-nuclear do ATOMTERM (NUCLEUS INDUSTRIES)",
+     "theme": {
+        "images": {"theme_ntp_background": "ntp.png"},
+        "colors": {"frame": list(frame), "frame_inactive": list(frame), "frame_incognito": list(frame),
+                   "toolbar": list(bar), "tab_text": list(text), "tab_background_text": list(dim),
+                   "tab_background_text_inactive": list(dim), "bookmark_text": list(text),
+                   "toolbar_button_icon": list(accent), "toolbar_text": list(text),
+                   "omnibox_background": list(frame), "omnibox_text": list(text),
+                   "ntp_background": list(ntp), "ntp_text": list(text), "ntp_link": list(accent),
+                   "button_background": list(bar) + [1]},
+        "properties": {"ntp_background_alignment": "center", "ntp_background_repeat": "no-repeat"}}}
+open(out, "w").write(json.dumps(m, indent=2, ensure_ascii=False) + "\n")
+PY
+}
+
+# ---------- Firefox: userChrome.css (só variáveis de cor; vale ao reiniciar o Firefox) ----------
+FF_MARK="/* ATOMTERM: gerado automaticamente; o atomterm off apaga este arquivo */"
+
+ff_profile() {   # o perfil que o Firefox realmente usa (seção [Install...] Default=)
+  local d ini prof
+  for d in "$CONF/mozilla/firefox" "$HOME/.mozilla/firefox"; do
+    ini="$d/profiles.ini"; [[ -f $ini ]] || continue
+    prof=$(awk -F= '/^\[Install/{f=1;next} /^\[/{f=0} f&&$1=="Default"{print $2; exit}' "$ini")
+    [[ -n $prof && -d $d/$prof ]] && { echo "$d/$prof"; return 0; }
+  done
+  return 1
+}
+
+apply_firefox() {
+  command -v firefox >/dev/null || return 0
+  local prof css js; prof="$(ff_profile)" || return 0
+  css="$prof/chrome/userChrome.css"; js="$prof/user.js"
+  if [[ -e $css ]] && ! grep -qF "$FF_MARK" "$css"; then info "Firefox: você já tem um userChrome.css próprio; não mexi nele."; return 0; fi
+  if [[ -e $js ]] && ! grep -qF "ATOMTERM" "$js"; then info "Firefox: você já tem um user.js próprio; não mexi nele."; return 0; fi
+  printf '%s\n%s\n' "// ATOMTERM: gerado automaticamente; o atomterm off apaga este arquivo" \
+    'user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);' > "$js"
+  mkdir -p "$prof/chrome"
+  local bg bar fg dim ac
+  case $1 in
+    cherenkov) bg="#020814" bar="#0A1220" fg="#CCEEFF" dim="#6E96B4" ac="#2E9BFF" ;;
+    robco)     bg="#020A04" bar="#0A160C" fg="#B6FFC8" dim="#6EAA78" ac="#33CC66" ;;
+    *)         bg="#020A10" bar="#0C141A" fg="#B6F5C8" dim="#78AA96" ac="#2E9BFF" ;;
+  esac
+  cat > "$css" <<CSS
+$FF_MARK
+:root {
+  --toolbar-bgcolor: $bar !important;  --toolbar-color: $fg !important;
+  --lwt-accent-color: $bg !important;   --lwt-text-color: $fg !important;
+  --tab-selected-bgcolor: $bar !important; --tab-selected-textcolor: $fg !important;
+  --toolbar-field-background-color: $bg !important; --toolbar-field-color: $fg !important;
+  --toolbar-field-focus-background-color: $bg !important; --toolbar-field-focus-color: $fg !important;
+  --toolbar-field-focus-border-color: $ac !important; --focus-outline-color: $ac !important;
+  --urlbar-box-bgcolor: $bar !important; --arrowpanel-background: $bar !important;
+  --arrowpanel-color: $fg !important;  --arrowpanel-border-color: $ac !important;
+  --sidebar-background-color: $bg !important; --sidebar-text-color: $fg !important;
+  --toolbarbutton-icon-fill: $ac !important;
+}
+#navigator-toolbox, #TabsToolbar, #titlebar { background-color: $bg !important; }
+.tab-background[selected] { border-top: 2px solid $ac !important; }
+.tabbrowser-tab:not([selected]) .tab-label { color: $dim !important; }
+#urlbar, .tab-label, #PersonalToolbar { font-family: "Fira Mono", "DejaVu Sans Mono", monospace !important; }
+CSS
+}
+
+restore_firefox() {
+  local prof; prof="$(ff_profile)" || return 0
+  grep -qsF "$FF_MARK" "$prof/chrome/userChrome.css" && rm -f "$prof/chrome/userChrome.css"
+  rmdir "$prof/chrome" 2>/dev/null || true
+  grep -qs "^// ATOMTERM" "$prof/user.js" && rm -f "$prof/user.js"
+  return 0
+}
+
+chrome_help() {
+  info "Tema do Chrome gerado em: $CHROME_THEME"
+  info "Para instalar (uma vez em cada perfil do Chrome):"
+  info "  1. abra chrome://extensions  2. ligue o \"Modo do desenvolvedor\" (canto superior direito)"
+  info "  3. \"Carregar sem compactação\" e escolha a pasta acima"
+  info "Ao trocar de variante (atomterm switch), clique em \"Recarregar\" no cartão do tema."
+  info "Para tirar: chrome://settings/appearance → \"Redefinir para o padrão\"."
+}
+
 sounds_test() {
   local s
   for s in atomterm-boot service-login message-new-instant dialog-information complete dialog-warning \
@@ -644,6 +743,8 @@ apply() {
   apply_sounds
   apply_kbd "$v"
   apply_vscode "$v"
+  apply_chrome "$v"
+  apply_firefox "$v"
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   bashrc_add
 }
@@ -679,6 +780,11 @@ cmd_off() {
   restore_sounds
   restore_kbd
   restore_vscode
+  restore_firefox
+  if [[ -d $CHROME_THEME ]]; then
+    rm -rf "$CHROME_THEME"
+    info "Chrome: se você instalou o tema, volte ao padrão em chrome://settings/appearance → \"Redefinir para o padrão\"."
+  fi
   restore
   remove_icons_cursors
   bashrc_remove
@@ -752,6 +858,7 @@ case ${1:-help} in
                loginctl lock-session ;;
       *)       die "use: atomterm login preview" ;;
     esac ;;
+  chrome) is_on || die "ligue o tema primeiro: atomterm on"; apply_chrome "$(<"$STATE")"; chrome_help ;;
   sounds)
     case ${2:-} in
       on)   rm -f "$SOUNDS_OFF"; is_on && apply_sounds; info "Sons LIGADOS." ;;
@@ -781,5 +888,5 @@ case ${1:-help} in
       off)   gestures_off ;;
       *)     die "use: atomterm gestures setup|on|off" ;;
     esac ;;
-  *)      sed -n '2,16p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,17p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

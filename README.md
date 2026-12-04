@@ -120,6 +120,12 @@ e o brilho azul da **radiação Cherenkov**.
   - O `off` devolve o tema anterior e desinstala a extensão.
   - Só a chave `workbench.colorTheme` do `settings.json` é tocada. Se o arquivo tiver comentários,
     nada é alterado e o tema fica para escolher em Ctrl+K Ctrl+T.
+- **Navegadores:**
+  - **Firefox:** `userChrome.css` com as cores e a fonte do tema no perfil em uso (vale ao reiniciar o
+    Firefox). O `off` apaga; se você já tiver arquivos próprios, eles não são tocados.
+  - **Chrome:** o tema é gerado (cores da variante e o núcleo como fundo da nova aba), mas o Chrome
+    não permite instalar temas por comando. `atomterm chrome` mostra os 3 cliques para carregá-lo em
+    chrome://extensions.
 - **Teclado RGB do Acer Predator** (se o `predator-control` estiver instalado): as 4 zonas nas cores da
   variante. O `off` devolve o modo, as cores e o brilho originais. `atomterm kbd off` desliga só isso.
 - **Tela de boot (fase 6):** tema Plymouth com o módulo `script`.

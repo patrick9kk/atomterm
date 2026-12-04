@@ -18,11 +18,11 @@ from gi.repository import GLib
 
 ROOT = Path(__file__).resolve().parent.parent
 ATOMTERM = str(ROOT / "bin" / "atomterm")
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "atomterm"
 PAUSE = CONF / "force-battery"            # o mesmo arquivo de "atomterm anim pause"
 ANIM_OFF = CONF / "anim-off"
 WIDGET_OFF = CONF / "widget-off"
-ICONS = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "icons"
+ICONS = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "icons"
 
 SNI, MENU = "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
 PROPS = "org.freedesktop.DBus.Properties"
@@ -34,12 +34,18 @@ def sound(name):
                      stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def _read(p):
+    try:
+        return p.read_text().strip()
+    except OSError:                              # dispositivos somem a qualquer momento
+        return ""
+
+
 def on_ac_power() -> bool:
-    mains = [p for p in Path("/sys/class/power_supply").glob("*")
-             if (p / "type").exists() and (p / "type").read_text().strip() == "Mains"]
+    mains = [p for p in Path("/sys/class/power_supply").glob("*") if _read(p / "type") == "Mains"]
     if not mains:
         return True
-    return any((p / "online").read_text().strip() == "1" for p in mains if (p / "online").exists())
+    return any(_read(p / "online") == "1" for p in mains)
 
 
 def service_active() -> bool:
@@ -73,6 +79,13 @@ class Tray(dbus.service.Object):
         self.refresh()
 
     def refresh(self):
+        try:                                       # uma exceção apagaria o timer de 3 s para sempre
+            self._refresh()
+        except Exception as e:  # noqa: BLE001
+            print(f"atomterm-tray: {e!r}", flush=True)
+        return True
+
+    def _refresh(self):
         st = state()
         st = (st, WIDGET_OFF.exists())
         if st != self.full:

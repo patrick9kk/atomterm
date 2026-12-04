@@ -22,7 +22,7 @@ SRC = SYS / "com.system76.CosmicTheme.Dark" / "v1"        # COSMIC antigo: cores
 SRC2 = SYS / "com.system76.CosmicTheme.Dark" / "v2"       # COSMIC 1.x: cores em hex #RRGGBBAA
 SRC2_BUILDER = SYS / "com.system76.CosmicTheme.Dark.Builder" / "v2"
 ICON_THEME = "atomterm-icons"
-ICONS_OK = (Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "icons" / ICON_THEME / "index.theme").exists()   # só usa se instalado
+ICONS_OK = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "icons" / ICON_THEME / "index.theme").exists()   # só usa se instalado
 FROSTED = ("frosted_windows", "frosted_panel", "frosted_applets", "frosted_system_interface",
            "frosted_maximized_apps")
 NEUTRAL_TINT = {"full": (0.118, 0.227, 0.353), "cherenkov": (0.118, 0.227, 0.353), "robco": (0.118, 0.290, 0.165)}
@@ -136,8 +136,9 @@ def main():
     v, cosmic = sys.argv[1], Path(sys.argv[2])
     dark, light, accent = VARIANTS[v]
     out = cosmic / "com.system76.CosmicTheme.Dark" / "v1"
-    out.mkdir(parents=True, exist_ok=True)
-    for f in SRC.iterdir():
+    if SRC.is_dir():                                  # COSMIC antigo; o 1.x pode não ter mais o v1
+        out.mkdir(parents=True, exist_ok=True)
+    for f in (SRC.iterdir() if SRC.is_dir() else ()):
         text = f.read_text()
         if f.name == "corner_radii":
             text = RADII

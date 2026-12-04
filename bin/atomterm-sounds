@@ -21,8 +21,8 @@ from pathlib import Path
 
 SR = 44100
 PEAK = 0.62                                  # ~ -4 dB: discreto
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
-THEME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sounds" / "atomterm"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "atomterm"
+THEME = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "sounds" / "atomterm"
 VOLUME = "0.55"
 
 

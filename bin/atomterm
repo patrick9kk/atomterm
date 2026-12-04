@@ -36,7 +36,7 @@ MANAGED=(
   com.system76.CosmicTheme.Dark.Builder/v1/window_hint
 )
 for _f in /usr/share/cosmic/com.system76.CosmicTheme.Dark/v1/*; do   # tema calculado (fase 2, COSMIC antigo)
-  MANAGED+=("com.system76.CosmicTheme.Dark/v1/${_f##*/}")
+  [[ -e $_f ]] && MANAGED+=("com.system76.CosmicTheme.Dark/v1/${_f##*/}")
 done
 for _d in com.system76.CosmicTheme.Dark com.system76.CosmicTheme.Dark.Builder; do   # COSMIC 1.x lê o v2
   for _f in /usr/share/cosmic/$_d/v2/*; do
@@ -68,7 +68,7 @@ backup() {
   mkdir -p "$BACKUP/files"
   touch "$BACKUP/manifest"
   for f in "${MANAGED[@]}"; do
-    grep -qxE "(existe|ausente) $f" "$BACKUP/manifest" && continue   # já salvo: nunca sobrescreve o original
+    grep -qxF -e "existe $f" -e "ausente $f" "$BACKUP/manifest" && continue   # já salvo: nunca sobrescreve o original
     if [[ -e $COSMIC/$f ]]; then
       mkdir -p "$BACKUP/files/$(dirname "$f")"
       cp -a "$COSMIC/$f" "$BACKUP/files/$f"
@@ -99,7 +99,11 @@ restore() {
   rm -rf "$BACKUP"
 }
 
-write_cfg() { mkdir -p "$(dirname "$COSMIC/$1")"; printf '%s' "$2" > "$COSMIC/$1"; }
+write_cfg() {   # atômico: o COSMIC observa a pasta e não pode ler um arquivo pela metade
+  local d; d="$(dirname "$COSMIC/$1")"
+  mkdir -p "$d"
+  printf '%s' "$2" > "$d/.atomterm.tmp" && mv -f "$d/.atomterm.tmp" "$COSMIC/$1"
+}
 
 apply_wallpaper() {
   local img="$DATA/wallpapers/atomterm-$1.png"
@@ -172,8 +176,9 @@ Nice=10
 [Install]
 WantedBy=graphical-session.target
 UNITFILE
-  systemctl --user daemon-reload
-  systemctl --user enable --now atomterm-bg.service >/dev/null 2>&1
+  systemctl --user daemon-reload || true
+  systemctl --user enable --now atomterm-bg.service >/dev/null 2>&1 ||
+    { info "Não consegui iniciar o atomterm-bg (sem sessão systemd de usuário?)."; return 0; }
   [[ -f $ANIM_OFF ]] || info "Wallpaper animado ATIVO (pausa sozinho na bateria)."
   [[ -f $WIDGET_OFF ]] || info "Painel de status TERMLINK ativo no canto superior direito."
 }
@@ -182,7 +187,7 @@ anim_stop() {
   [[ -f $UNIT ]] || return 0
   systemctl --user disable --now atomterm-bg.service >/dev/null 2>&1 || true
   rm -f "$UNIT"
-  systemctl --user daemon-reload
+  systemctl --user daemon-reload || true
 }
 
 # ---------- botão na barra superior para pausar a animação ----------
@@ -216,18 +221,20 @@ RestartSec=2
 [Install]
 WantedBy=graphical-session.target
 UNITFILE
-  systemctl --user daemon-reload
-  systemctl --user enable --now atomterm-tray.service >/dev/null 2>&1
-  systemctl --user restart atomterm-tray.service
+  systemctl --user daemon-reload || true
+  systemctl --user enable --now atomterm-tray.service >/dev/null 2>&1 ||
+    { info "Não consegui iniciar o botão da barra (sem sessão systemd de usuário?)."; return 0; }
+  systemctl --user restart atomterm-tray.service || true
 }
 
 tray_stop() {
   local i
   if [[ -f $TUNIT ]]; then
     systemctl --user disable --now atomterm-tray.service >/dev/null 2>&1 || true
-    rm -f "$TUNIT"; systemctl --user daemon-reload
+    rm -f "$TUNIT"; systemctl --user daemon-reload || true
   fi
   for i in "${TRAY_ICONS[@]}"; do rm -f "$ICON_DIR/$i.svg"; done
+  rmdir "$ICON_DIR" 2>/dev/null || true          # só some se ficou vazia
   icon_cache
 }
 
@@ -252,9 +259,23 @@ apply_icons_cursors() {
   gsettings set org.gnome.desktop.interface cursor-theme atomterm-cursors 2>/dev/null || true
 }
 
+# grava um valor do gsettings guardado no backup e confere; falha = mantém o backup
+restore_gs() {   # schema chave arquivo
+  local want; want="$(tr -d "'" < "$3")"
+  gsettings set "$1" "$2" "$want" 2>/dev/null || true
+  [[ "$(gsettings get "$1" "$2" 2>/dev/null | tr -d "'")" == "$want" ]]
+}
+
 restore_cursor() {   # roda antes do restore(), que apaga o backup
-  [[ -f $BACKUP/cursor-theme ]] || return 0
-  gsettings set org.gnome.desktop.interface cursor-theme "$(tr -d "'" < "$BACKUP/cursor-theme")" 2>/dev/null || true
+  if [[ ! -f $BACKUP/cursor-theme ]]; then   # sem backup: não deixa o sistema apontando para temas apagados
+    [[ "$(gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null)" == "'atomterm-cursors'" ]] &&
+      { gsettings reset org.gnome.desktop.interface cursor-theme 2>/dev/null || true; }
+    grep -qs 'Inherits=atomterm-cursors' "$ICONS_HOME/default/index.theme" &&
+      { rm -f "$ICONS_HOME/default/index.theme"; rmdir "$ICONS_HOME/default" 2>/dev/null || true; }
+    return 0
+  fi
+  restore_gs org.gnome.desktop.interface cursor-theme "$BACKUP/cursor-theme" ||
+    die "não consegui restaurar o cursor (sem sessão gráfica?); backup mantido em $BACKUP — rode o off de novo na sessão"
   if [[ -f $BACKUP/default-index.theme ]]; then
     cp -a "$BACKUP/default-index.theme" "$ICONS_HOME/default/index.theme"
   else
@@ -286,7 +307,12 @@ apply_sounds() {
 }
 
 restore_sounds() {   # antes do restore(), que apaga o backup
-  [[ -f $BACKUP/sound-theme ]] && { gsettings set org.gnome.desktop.sound theme-name "$(tr -d "'" < "$BACKUP/sound-theme")" 2>/dev/null || true; }
+  if [[ -f $BACKUP/sound-theme ]]; then
+    restore_gs org.gnome.desktop.sound theme-name "$BACKUP/sound-theme" ||
+      die "não consegui restaurar o tema de sons; backup mantido em $BACKUP — rode o off de novo na sessão"
+  elif [[ "$(gsettings get org.gnome.desktop.sound theme-name 2>/dev/null)" == "'atomterm'" ]]; then
+    gsettings reset org.gnome.desktop.sound theme-name 2>/dev/null || true
+  fi
   rm -f "$SOUNDS_HOME/atomterm"
   rmdir "$SOUNDS_HOME" 2>/dev/null || true
 }
@@ -365,6 +391,7 @@ cmd_on() {
   backup
   apply "$v"
   anim_start
+  systemctl --user try-restart atomterm-bg.service 2>/dev/null || true   # já rodava: carrega o código atual
   tray_start
   info "Tema LIGADO · variante: $(scheme_name "$v")"
   info "Abra um novo terminal para ver o prompt e a animação de boot."
@@ -444,7 +471,7 @@ case ${1:-help} in
       on)  rm -f "$WIDGET_OFF"; if is_on; then anim_start; else info "Ligue o tema primeiro: atomterm on"; fi ;;
       off) mkdir -p "$(dirname "$WIDGET_OFF")"; touch "$WIDGET_OFF"; is_on && anim_start; info "Painel de status desligado." ;;
       monitor)
-        if [[ ${3:-} =~ ^[0-9]+$ ]]; then echo "$3" > "$CONF/atomterm/widget-monitor"; info "Painel no monitor $3."
+        if [[ ${3:-} =~ ^[0-9]+$ ]]; then mkdir -p "$CONF/atomterm"; echo "$3" > "$CONF/atomterm/widget-monitor"; info "Painel no monitor $3."
         else rm -f "$CONF/atomterm/widget-monitor"; info "Painel no maior monitor (automático)."; fi ;;
       *)   die "use: atomterm widget on|off|monitor [número]" ;;
     esac ;;

@@ -34,7 +34,7 @@ except (ImportError, KeyError):
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "wallpaper" / "nucleus.html"
-CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "atomterm"
 STATE = CONF / "state"
 POLL_SECONDS = 2
 WIDGET_FAST, WIDGET_SLOW = 2, 10               # segundos entre atualizações (tomada / bateria ou pausa)
@@ -69,13 +69,19 @@ def on_ac_power() -> bool:
     return real_ac()
 
 
+def _read(p):
+    try:
+        return p.read_text().strip()
+    except OSError:                              # dispositivos (ex.: mouse Bluetooth) somem a qualquer momento
+        return ""
+
+
 def real_ac() -> bool:
     """Energia de verdade, ignorando a pausa manual."""
-    mains = [p for p in Path("/sys/class/power_supply").glob("*") if (p / "type").exists()
-             and (p / "type").read_text().strip() == "Mains"]
+    mains = [p for p in Path("/sys/class/power_supply").glob("*") if _read(p / "type") == "Mains"]
     if not mains:
         return True
-    return any((p / "online").read_text().strip() == "1" for p in mains if (p / "online").exists())
+    return any(_read(p / "online") == "1" for p in mains)
 
 
 def variant() -> str:
@@ -252,9 +258,12 @@ class Background:
             self.tick_id = GLib.timeout_add_seconds(WIDGET_FAST if self.ac else WIDGET_SLOW, self.tick)
 
     def tick(self):
-        for w in self.widgets:
-            w.update()
-        self.check_alerts()
+        try:                                       # uma exceção aqui apagaria o timer para sempre
+            for w in self.widgets:
+                w.update()
+            self.check_alerts()
+        except Exception as e:  # noqa: BLE001
+            log(f"erro ao atualizar o painel: {e!r}")
         return True
 
     def check_alerts(self):
@@ -265,6 +274,13 @@ class Background:
         self.alerts = now
 
     def poll(self):
+        try:                                       # idem: o poll de 2 s não pode morrer
+            self._poll()
+        except Exception as e:  # noqa: BLE001
+            log(f"erro ao verificar estado: {e!r}")
+        return True
+
+    def _poll(self):
         ra = real_ac()
         if ra != self.real_ac:                           # carregador de verdade (não a pausa)
             self.real_ac = ra
@@ -273,7 +289,7 @@ class Background:
         if lay != self.layout:
             self.layout = lay
             self.rebuild(delay=150)
-            return True
+            return
         if ac != self.ac or v != self.variant:
             reload = v != self.variant
             self.ac, self.variant = ac, v
@@ -283,7 +299,6 @@ class Background:
                 w.update()
             self.apply(reload)
             self.schedule_widgets()
-        return True
 
 
 def main():

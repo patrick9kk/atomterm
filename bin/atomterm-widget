@@ -65,7 +65,7 @@ class Stats:
         pct = 0.0
         if self.cpu_prev:
             di, dt = idle - self.cpu_prev[0], total - self.cpu_prev[1]
-            pct = 100.0 * (1 - di / dt) if dt else 0.0
+            pct = max(0.0, min(100.0, 100.0 * (1 - di / dt))) if dt > 0 else 0.0
         self.cpu_prev = (idle, total)
         self.hist.append(pct)
         return pct
@@ -106,19 +106,23 @@ class Stats:
         return [int(read(p, "0")) for p in sorted(self.fans.glob("fan*_input"))]
 
     def net(self):
-        rx = tx = 0
+        """Taxa por interface (uma interface que some não pode deixar a soma negativa)."""
+        cur = {}
         for line in read("/proc/net/dev").splitlines()[2:]:
             name, data = line.split(":", 1)
-            if name.strip() == "lo":
-                continue
-            v = data.split()
-            rx, tx = rx + int(v[0]), tx + int(v[8])
+            name = name.strip()
+            if name != "lo":
+                v = data.split()
+                cur[name] = (int(v[0]), int(v[8]))
         now = time.monotonic()
         rate = (0.0, 0.0)
         if self.net_prev:
-            dt = now - self.net_prev[0] or 1
-            rate = ((rx - self.net_prev[1]) / dt, (tx - self.net_prev[2]) / dt)
-        self.net_prev = (now, rx, tx)
+            t0, prev = self.net_prev
+            dt = (now - t0) or 1
+            drx = sum(max(0, r - prev[k][0]) for k, (r, _) in cur.items() if k in prev)
+            dtx = sum(max(0, x - prev[k][1]) for k, (_, x) in cur.items() if k in prev)
+            rate = (drx / dt, dtx / dt)
+        self.net_prev = (now, cur)
         return rate
 
 
@@ -218,7 +222,7 @@ class StatusWidget(Gtk.EventBox):          # EventBox: desenha fundo e borda do 
             alerts.append("DISCO CHEIO")
 
         lines = [
-            f'<span foreground="{ui}">{socket.gethostname()} · kernel {os.uname().release.split("-")[0]} · ligado {uptime()}</span>',
+            f'<span foreground="{ui}">{GLib.markup_escape_text(socket.gethostname())} · kernel {os.uname().release.split("-")[0]} · ligado {uptime()}</span>',
             f'<span foreground="{dim}">{"─" * 44}</span>',
             f'{lab("CPU")}{self.bar(cpu, hot)} {cpu:3.0f}%'
             + (f'  <span foreground="{warn if hot else txt}">{t:.0f}°C</span>' if t is not None else ""),

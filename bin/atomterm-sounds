@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""ATOMTERM SOUNDS — sons originais do tema, sintetizados por código.
+
+Liga de monitor CRT, contador Geiger, arpejo de rádio valvulado, bipes de terminal, relés.
+Nada é amostrado de jogos ou filmes: tudo sai de osciladores, ruído e envelopes.
+
+  atomterm-sounds generate <pasta>   cria um tema de sons freedesktop (index.theme + stereo/*.wav)
+  atomterm-sounds play <nome>        toca um som do tema instalado (não faz nada se os sons
+                                     estiverem desligados: ~/.config/atomterm/sounds-off)
+  atomterm-sounds list               lista os sons
+"""
+import math
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+SR = 44100
+PEAK = 0.62                                  # ~ -4 dB: discreto
+CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
+THEME = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "sounds" / "atomterm"
+VOLUME = "0.55"
+
+
+# ------------------------------------------------------------------ síntese
+def buf(dur):
+    return [0.0] * int(dur * SR)
+
+
+def add(dst, src, at=0.0, gain=1.0):
+    o = int(at * SR)
+    need = o + len(src) - len(dst)
+    if need > 0:
+        dst.extend([0.0] * need)
+    for i, v in enumerate(src):
+        dst[o + i] += v * gain
+    return dst
+
+
+def tone(f0, dur, f1=None, wave_="sine", attack=0.004, decay=None, vib=0.0, gain=1.0):
+    """Oscilador com varredura exponencial f0→f1, vibrato e envelope (ataque + queda exponencial)."""
+    n = int(dur * SR)
+    out, ph = [0.0] * n, 0.0
+    harm = {"sine": [(1, 1.0)],
+            "tri": [(1, 1.0), (3, -1 / 9), (5, 1 / 25), (7, -1 / 49)],
+            "square": [(1, 1.0), (3, 1 / 3), (5, 1 / 5), (7, 1 / 7), (9, 1 / 9)],
+            "saw": [(k, (-1) ** (k + 1) / k) for k in range(1, 9)]}[wave_]
+    for i in range(n):
+        t = i / SR
+        f = f0 * (f1 / f0) ** (t / dur) if f1 else f0
+        if vib:
+            f *= 1 + vib * math.sin(2 * math.pi * 5.5 * t)
+        ph += 2 * math.pi * f / SR
+        s = sum(a * math.sin(k * ph) for k, a in harm)
+        env = min(1.0, t / attack) if attack else 1.0
+        if decay:
+            env *= math.exp(-t / decay)
+        out[i] = s * env * gain
+    rel = min(n, int(0.006 * SR))                     # solta sem estalo
+    for i in range(rel):
+        out[n - 1 - i] *= i / rel
+    return out
+
+
+def noise(dur, decay=None, lp=1.0, gain=1.0, seed=None):
+    rnd = random.Random(seed)
+    n, y, out = int(dur * SR), 0.0, []
+    for i in range(n):
+        y += lp * (rnd.uniform(-1, 1) - y)           # passa-baixas de um polo
+        env = math.exp(-(i / SR) / decay) if decay else 1.0
+        out.append(y * env * gain)
+    return out
+
+
+def tick(gain=1.0, ring=2600.0, seed=None):
+    """Clique de Geiger / relé: pulso curto + ressonância rápida."""
+    return add(noise(0.004, decay=0.0012, lp=0.9, gain=gain, seed=seed),
+               tone(ring, 0.03, decay=0.005, gain=0.35 * gain, attack=0))
+
+
+def echo(sig, delay=0.11, fb=0.32, taps=4):
+    out = list(sig)
+    for k in range(1, taps + 1):
+        add(out, sig, at=delay * k, gain=fb ** k)
+    return out
+
+
+def lowpass(sig, a=0.35):
+    y, out = 0.0, []
+    for v in sig:
+        y += a * (v - y)
+        out.append(y)
+    return out
+
+
+LEVEL = {"dialog-warning": 0.6, "dialog-error": 0.62, "atomterm-pause": 0.8, "atomterm-resume": 0.8}  # equaliza o volume percebido
+
+
+def finish(sig, level=1.0):
+    peak = max(1e-9, max(abs(v) for v in sig))
+    g = PEAK / peak * level
+    fade = int(0.0006 * SR)                           # curto: não pode engolir os cliques
+    out = [math.tanh(v * g * 1.15) / math.tanh(1.15) for v in sig]   # saturação suave, sem clip duro
+    for i in range(min(fade, len(out))):
+        out[i] *= i / fade
+    return out
+
+
+def geiger_burst(dur, rate, seed):
+    rnd, sig, t = random.Random(seed), buf(dur), 0.0
+    while True:
+        t += rnd.expovariate(rate)
+        if t >= dur - 0.03:
+            return sig
+        add(sig, tick(gain=rnd.uniform(0.55, 1.0), ring=rnd.uniform(2300, 3100), seed=rnd.random()), at=t)
+
+
+# ------------------------------------------------------------------ sons
+def s_click():
+    return tick(ring=1900, seed=1)
+
+
+def s_volume():
+    return add(tick(gain=0.6, ring=2400, seed=2), tone(1568, 0.05, decay=0.02, gain=0.3), at=0.002)
+
+
+def s_geiger():
+    return geiger_burst(0.9, 14, seed=7)
+
+
+def s_boot():
+    """Monitor CRT ligando: relé, zumbido da rede subindo, assobio do flyback e dois bipes."""
+    sig = tick(gain=1.0, ring=1400, seed=3)
+    hum = add(tone(60, 1.1, attack=0.25, decay=0.9, gain=0.35), tone(120, 1.1, attack=0.25, decay=0.7, gain=0.25))
+    add(sig, hum, at=0.02)
+    add(sig, tone(5200, 0.9, f1=7400, attack=0.4, decay=0.5, gain=0.05), at=0.08)
+    add(sig, noise(0.5, decay=0.18, lp=0.25, gain=0.25, seed=4), at=0.03)
+    add(sig, tone(880, 0.09, wave_="tri", decay=0.08, gain=0.55), at=0.62)
+    add(sig, tone(1320, 0.16, wave_="tri", decay=0.12, gain=0.55), at=0.74)
+    return sig
+
+
+def arpeggio(notes, step, wave_="tri", tail=0.32, vib=0.004):
+    sig = buf(step * len(notes) + tail)
+    for i, f in enumerate(notes):
+        add(sig, tone(f, step + tail, wave_=wave_, decay=tail * 0.8, vib=vib, gain=0.5), at=i * step)
+    return echo(lowpass(sig, 0.5))
+
+
+def s_login():
+    return add(arpeggio([523.25, 659.25, 783.99, 1046.5], 0.11), tone(65.4, 0.9, attack=0.2, decay=0.5, gain=0.2))
+
+
+def s_logout():
+    return arpeggio([1046.5, 783.99, 659.25, 523.25], 0.11)
+
+
+def s_notify():
+    sig = geiger_burst(0.16, 30, seed=11)
+    return add(sig, echo(tone(1046.5, 0.45, decay=0.14, gain=0.6), delay=0.09, fb=0.25, taps=2), at=0.12)
+
+
+def s_info():
+    return echo(tone(783.99, 0.4, wave_="tri", decay=0.12, gain=0.6), delay=0.09, fb=0.22, taps=2)
+
+
+def s_complete():
+    sig = tone(783.99, 0.18, wave_="tri", decay=0.1, gain=0.55)
+    return echo(add(sig, tone(1174.66, 0.35, wave_="tri", decay=0.14, gain=0.55), at=0.1), delay=0.1, fb=0.2, taps=2)
+
+
+def s_warning():
+    """Alerta âmbar: dois toques alternados, como um painel de controle."""
+    sig = buf(0.7)
+    for i, f in enumerate((659.25, 440.0, 659.25, 440.0)):
+        add(sig, lowpass(tone(f, 0.15, wave_="square", decay=0.2, gain=0.35), 0.3), at=i * 0.16)
+    return sig
+
+
+def s_error():
+    sig = buf(0.6)
+    for i in range(2):
+        add(sig, lowpass(tone(138, 0.22, wave_="saw", attack=0.01, gain=0.5), 0.25), at=i * 0.28)
+    return sig
+
+
+def sweep(f0, f1, dur=0.32):
+    return add(tick(gain=0.8, ring=1700, seed=5), lowpass(tone(f0, dur, f1=f1, wave_="tri", decay=dur * 0.7, gain=0.6), 0.5), at=0.01)
+
+
+def s_plug():
+    return sweep(300, 900)
+
+
+def s_unplug():
+    return sweep(900, 300)
+
+
+def s_device_in():
+    return add(tick(gain=0.7, seed=8), tone(880, 0.12, f1=1320, wave_="tri", decay=0.08, gain=0.5), at=0.03)
+
+
+def s_device_out():
+    return add(tick(gain=0.7, seed=9), tone(1320, 0.12, f1=880, wave_="tri", decay=0.08, gain=0.5), at=0.03)
+
+
+def s_pause():
+    return add(tick(gain=0.6, ring=1500, seed=12), tone(660, 0.14, f1=330, wave_="tri", decay=0.07, gain=0.45), at=0.01)
+
+
+def s_resume():
+    return add(tick(gain=0.6, ring=1500, seed=13), tone(330, 0.14, f1=660, wave_="tri", decay=0.07, gain=0.45), at=0.01)
+
+
+def s_trash():
+    return add(lowpass(noise(0.45, decay=0.14, lp=0.5, gain=0.7, seed=14), 0.6), tick(gain=0.5, seed=15), at=0.0)
+
+
+def s_capture():
+    sig = tick(gain=1.0, ring=3200, seed=16)
+    add(sig, noise(0.08, decay=0.02, lp=0.8, gain=0.6, seed=17), at=0.03)
+    return add(sig, tick(gain=0.8, ring=2600, seed=18), at=0.11)
+
+
+def s_bell():
+    return tone(1000, 0.13, wave_="tri", decay=0.06, gain=0.6)
+
+
+SOUNDS = {
+    "atomterm-click": s_click, "atomterm-geiger": s_geiger, "atomterm-boot": s_boot,
+    "atomterm-pause": s_pause, "atomterm-resume": s_resume, "service-login": s_login,
+    "service-logout": s_logout, "message-new-instant": s_notify, "dialog-information": s_info,
+    "complete": s_complete, "dialog-warning": s_warning, "dialog-error": s_error,
+    "power-plug": s_plug, "power-unplug": s_unplug, "device-added": s_device_in,
+    "device-removed": s_device_out, "audio-volume-change": s_volume, "trash-empty": s_trash,
+    "screen-capture": s_capture, "bell": s_bell,
+}
+ALIASES = {
+    "bell": ["bell-terminal", "bell-window-system"],
+    "dialog-information": ["dialog-question", "window-question"],
+    "message-new-instant": ["message", "message-new-email", "window-attention"],
+    "dialog-warning": ["atomterm-alert", "battery-low", "battery-caution", "suspend-error", "alarm-clock-elapsed"],
+    "device-added": ["network-connectivity-established"],
+    "device-removed": ["network-connectivity-lost"],
+    "service-login": ["desktop-login"],
+    "service-logout": ["desktop-logout"],
+    "screen-capture": ["camera-shutter"],
+}
+
+
+def write_wav(path, sig):
+    data = struct.pack(f"<{len(sig)}h", *(int(max(-1.0, min(1.0, v)) * 32767) for v in sig))
+    tmp = path.with_name(f".{path.name}.tmp")
+    with wave.open(str(tmp), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(SR)
+        w.writeframes(data)
+    tmp.replace(path)
+
+
+def generate(out):
+    st = out / "stereo"
+    st.mkdir(parents=True, exist_ok=True)
+    for name, fn in SOUNDS.items():
+        write_wav(st / f"{name}.wav", finish(fn(), LEVEL.get(name, 1.0)))
+        for alias in ALIASES.get(name, []):
+            link = st / f"{alias}.wav"
+            if link.is_symlink() or link.exists():
+                link.unlink()
+            os.symlink(f"{name}.wav", link)
+    (out / "index.theme").write_text(
+        "[Sound Theme]\nName=ATOMTERM\nComment=Sons retrô-nucleares sintetizados (CRT, Geiger, rádio)\n"
+        "Inherits=freedesktop\nDirectories=stereo\n\n[stereo]\nOutputProfile=stereo\n")
+    print(f"{len(SOUNDS)} sons gerados em {out}")
+
+
+def play(name):
+    if (CONF / "sounds-off").exists():
+        return
+    f = THEME / "stereo" / f"{name}.wav"
+    if not f.exists():
+        return
+    for cmd in (["pw-play", "--media-role", "Notification", "--volume", VOLUME, str(f)], ["paplay", str(f)]):
+        if shutil.which(cmd[0]):
+            subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return
+
+
+def main():
+    a = sys.argv[1:]
+    if len(a) == 2 and a[0] == "generate":
+        generate(Path(a[1]))
+    elif len(a) == 2 and a[0] == "play":
+        play(a[1])
+    elif a == ["list"]:
+        print("\n".join(sorted(list(SOUNDS) + [x for v in ALIASES.values() for x in v])))
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()

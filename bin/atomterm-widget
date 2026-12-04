@@ -145,6 +145,7 @@ class StatusWidget(Gtk.EventBox):          # EventBox: desenha fundo e borda do 
         self.set_visible_window(True)              # sem janela própria o GTK 3 não desenha o fundo
         self.stats = Stats()
         self.blink = False
+        self.alerts = ()
         self.get_style_context().add_class("atomterm-widget")
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.set_margin_top(12); box.set_margin_bottom(10)      # EventBox ignora o padding do CSS
@@ -246,6 +247,7 @@ class StatusWidget(Gtk.EventBox):          # EventBox: desenha fundo e borda do 
         down, up = s.net()
         lines.append(f'{lab("REDE")}↓ {rate(down):<11} ↑ {rate(up)}')
         lines.append(f'<span foreground="{dim}">{"─" * 44}</span>')
+        self.alerts = tuple(alerts)                      # o atomterm-bg toca um som quando surge alerta novo
         self.blink = not self.blink
         cursor = "▌" if self.blink else " "
         if alerts:

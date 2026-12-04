@@ -14,6 +14,7 @@ Requer: sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,10 +53,24 @@ def load_widget_module():
 widget_mod = load_widget_module()
 
 
+def sound(name: str):
+    """Toca um som do tema (o próprio atomterm-sounds respeita o sounds-off)."""
+    try:
+        subprocess.Popen([sys.executable, str(ROOT / "bin" / "atomterm-sounds"), "play", name],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
 def on_ac_power() -> bool:
-    """True se estiver na tomada (ou se o computador não tiver bateria)."""
+    """True se estiver na tomada e sem pausa manual (ou se o computador não tiver bateria)."""
     if (CONF / "force-battery").exists():        # simulação / pausa manual
         return False
+    return real_ac()
+
+
+def real_ac() -> bool:
+    """Energia de verdade, ignorando a pausa manual."""
     mains = [p for p in Path("/sys/class/power_supply").glob("*") if (p / "type").exists()
              and (p / "type").read_text().strip() == "Mains"]
     if not mains:
@@ -98,6 +113,8 @@ class Background:
         self.rebuild_id = 0
         self.tick_id = 0
         self.ac = on_ac_power()
+        self.real_ac = real_ac()
+        self.alerts = ()
         self.variant = variant()
         self.layout = layout()
         log(f"início: {'tomada' if self.ac else 'bateria'}, {self.display.get_n_monitors()} monitor(es), "
@@ -109,6 +126,14 @@ class Background:
         CONF.mkdir(parents=True, exist_ok=True)      # botão da barra e comandos: reage na hora
         self.monitor = Gio.File.new_for_path(str(CONF)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
         self.monitor.connect("changed", lambda *_: self.poll())
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp"))
+        marker = runtime / "atomterm-login-sound"       # uma vez por sessão (some no logout)
+        if not marker.exists():
+            try:
+                marker.touch()
+            except OSError:
+                pass
+            GLib.timeout_add_seconds(2, lambda: sound("service-login") and False)
 
     def url(self) -> str:
         return f"{PAGE.as_uri()}?v={self.variant}&fps=12&scale=0.5"
@@ -229,9 +254,21 @@ class Background:
     def tick(self):
         for w in self.widgets:
             w.update()
+        self.check_alerts()
         return True
 
+    def check_alerts(self):
+        """Som de alerta só quando surge um alerta novo no painel (não a cada atualização)."""
+        now = tuple(sorted({a for w in self.widgets for a in getattr(w, "alerts", ())}))
+        if set(now) - set(self.alerts):
+            sound("atomterm-alert")
+        self.alerts = now
+
     def poll(self):
+        ra = real_ac()
+        if ra != self.real_ac:                           # carregador de verdade (não a pausa)
+            self.real_ac = ra
+            sound("power-plug" if ra else "power-unplug")
         ac, v, lay = on_ac_power(), variant(), layout()
         if lay != self.layout:
             self.layout = lay

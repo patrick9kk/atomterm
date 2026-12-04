@@ -9,6 +9,7 @@
 #   atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 #   atomterm tray on|off                 botão na barra superior para pausar a animação
 #   atomterm widget on|off|monitor [n]   painel de status TERMLINK na área de trabalho
+#   atomterm sounds on|off|test          sons do tema (CRT, Geiger, rádio)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -265,6 +266,40 @@ remove_icons_cursors() {   # roda depois do restore(), quando o tema já não ap
   rm -rf "$THEMES"
 }
 
+# ---------- sons (fase 5) ----------
+SOUNDS_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/sounds"
+SOUNDS_OFF="$CONF/atomterm/sounds-off"
+
+apply_sounds() {
+  mkdir -p "$THEMES" "$SOUNDS_HOME"
+  python3 "$ROOT/bin/atomterm-sounds" generate "$THEMES/sounds" >/dev/null
+  ln -sfn "$THEMES/sounds" "$SOUNDS_HOME/atomterm"
+  if [[ ! -e $BACKUP/sound-theme ]]; then   # guarda o tema de sons original uma única vez
+    gsettings get org.gnome.desktop.sound theme-name 2>/dev/null > "$BACKUP/sound-theme" || echo "'freedesktop'" > "$BACKUP/sound-theme"
+  fi
+  if [[ -f $SOUNDS_OFF ]]; then
+    gsettings set org.gnome.desktop.sound theme-name "$(tr -d "'" < "$BACKUP/sound-theme")" 2>/dev/null || true
+  else
+    gsettings set org.gnome.desktop.sound theme-name atomterm 2>/dev/null || true
+  fi
+}
+
+restore_sounds() {   # antes do restore(), que apaga o backup
+  [[ -f $BACKUP/sound-theme ]] && { gsettings set org.gnome.desktop.sound theme-name "$(tr -d "'" < "$BACKUP/sound-theme")" 2>/dev/null || true; }
+  rm -f "$SOUNDS_HOME/atomterm"
+  rmdir "$SOUNDS_HOME" 2>/dev/null || true
+}
+
+sounds_test() {
+  local s
+  for s in atomterm-boot service-login message-new-instant dialog-information complete dialog-warning \
+           dialog-error power-plug power-unplug device-added atomterm-pause atomterm-resume atomterm-geiger bell; do
+    printf '  ▶ %s\n' "$s"
+    pw-play --volume 0.55 "$SOUNDS_HOME/atomterm/stereo/$s.wav" 2>/dev/null || true
+    sleep 0.3
+  done
+}
+
 # ---------- gestos de trackpad (independentes do tema) ----------
 GUNIT="$UNIT_DIR/atomterm-gestures.service"
 
@@ -318,6 +353,7 @@ apply() {
   apply_wallpaper "$v"
   apply_terminal "$v"
   apply_icons_cursors "$v"                       # antes do tema, que passa a apontar para os ícones
+  apply_sounds
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   bashrc_add
 }
@@ -348,6 +384,7 @@ cmd_off() {
   tray_stop
   rm -f "$CONF/atomterm/force-battery"
   restore_cursor
+  restore_sounds
   restore
   remove_icons_cursors
   bashrc_remove
@@ -387,6 +424,13 @@ case ${1:-help} in
       resume) rm -f "$CONF/atomterm/force-battery"; info "Animação liberada (continua se estiver na tomada)." ;;
       *)   die "use: atomterm anim on|off|pause|resume" ;;
     esac ;;
+  sounds)
+    case ${2:-} in
+      on)   rm -f "$SOUNDS_OFF"; is_on && apply_sounds; info "Sons LIGADOS." ;;
+      off)  mkdir -p "$(dirname "$SOUNDS_OFF")"; touch "$SOUNDS_OFF"; is_on && apply_sounds; info "Sons desligados (o sistema volta ao tema de sons original)." ;;
+      test) is_on || die "ligue o tema primeiro: atomterm on"; sounds_test ;;
+      *)    die "use: atomterm sounds on|off|test" ;;
+    esac ;;
   widget)
     case ${2:-} in
       on)  rm -f "$WIDGET_OFF"; if is_on; then anim_start; else info "Ligue o tema primeiro: atomterm on"; fi ;;
@@ -409,5 +453,5 @@ case ${1:-help} in
       off)   gestures_off ;;
       *)     die "use: atomterm gestures setup|on|off" ;;
     esac ;;
-  *)      sed -n '2,11p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,12p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

@@ -75,5 +75,12 @@ _at_banner() {
 
 if [[ -t 1 && -z $ATOMTERM_BANNER && -z $ATOMTERM_QUIET && $TERM != dumb && -z $TERM_PROGRAM ]]; then
   export ATOMTERM_BANNER=1
+  _at_snd="${XDG_DATA_HOME:-$HOME/.local/share}/sounds/atomterm/stereo/atomterm-boot.wav"
+  _at_mark="${XDG_RUNTIME_DIR:-/tmp}/atomterm-boot-sound"
+  if [[ -r $_at_snd && ! -e $_at_mark && ! -e ${_AT_STATE%/*}/sounds-off ]] && command -v pw-play >/dev/null; then
+    : > "$_at_mark"                                   # só no primeiro terminal da sessão
+    (pw-play --media-role Notification --volume 0.5 "$_at_snd" >/dev/null 2>&1 &)
+  fi
+  unset _at_snd _at_mark
   _at_banner
 fi

@@ -77,9 +77,24 @@ e o brilho azul da **radiação Cherenkov**.
     `bin/atomterm-widget --preview`.
   - O botão da barra ganhou **Mostrar/Ocultar painel de status**.
 
+- **Sons (fase 5):** 20 sons originais sintetizados por código em `bin/atomterm-sounds`: liga de monitor
+  CRT, contador Geiger, arpejo de rádio valvulado, bipes de terminal e relés. Nada é amostrado.
+  - Tema de sons freedesktop `atomterm` (campainha, diálogos, mensagens, dispositivos, energia, lixeira,
+    captura de tela...) para os apps GTK.
+  - Sons do próprio ATOMTERM:
+    - arpejo no início da sessão
+    - liga de CRT no primeiro terminal da sessão
+    - subida/descida ao ligar ou tirar o carregador
+    - alerta quando o painel acusa um problema novo
+    - cliques do botão da barra
+  - `atomterm sounds off` silencia tudo e devolve o tema de sons original; `atomterm sounds test` toca
+    a coleção.
+  - O COSMIC toca alguns sons com caminho fixo em `/usr/share/sounds` (volume, bateria fraca);
+    esses continuam os do sistema.
+
 ### Em desenvolvimento
 
-- Próximas fases: sons, tela de boot (Plymouth) e tela de login.
+- Próximas fases: tela de boot (Plymouth) e tela de login.
 
 ## Instalação
 
@@ -118,6 +133,7 @@ atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bater
 atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 atomterm tray on|off                 botão na barra superior para pausar a animação
 atomterm widget on|off|monitor [n]   painel de status (monitor automático = o maior)
+atomterm sounds on|off|test          sons do tema
 ```
 
 ## Como funciona
@@ -133,6 +149,7 @@ atomterm widget on|off|monitor [n]   painel de status (monitor automático = o m
 | `bin/atomterm-cursors` | Gera o tema de cursores (Xcursor) |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |
+| `bin/atomterm-sounds` | Sintetiza o tema de sons (WAV) e toca os sons dos eventos |
 | `bin/atomterm-widget` | Painel de status TERMLINK (usado pelo `atomterm-bg`; `--preview` para testar) |
 | `bin/atomterm-bg` | Mostra o wallpaper animado e o painel atrás das janelas; congela na bateria |
 | `wallpaper/nucleus.html` | Wallpaper animado (núcleo em ASCII + malha de engenharia) |
@@ -149,7 +166,8 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 
 Fora do COSMIC, a fase 3 cria `~/.local/share/icons/atomterm-icons`, `atomterm-cursors` e
 `default/index.theme` (cursor do compositor) e troca o `cursor-theme` do GNOME. O `off` desfaz tudo e
-devolve o cursor original.
+devolve o cursor original. A fase 5 cria `~/.local/share/sounds/atomterm` e troca o
+`theme-name` de som do GNOME, também desfeitos no `off`.
 
 O wallpaper animado instala `~/.config/systemd/user/atomterm-bg.service`, que o `off` remove.
 O botão da barra usa `atomterm-tray.service` e três ícones em `~/.local/share/icons/hicolor/scalable/status/`

@@ -29,6 +29,11 @@ PROPS = "org.freedesktop.DBus.Properties"
 ID_STATE, ID_TOGGLE, ID_POWER, ID_WIDGET, ID_SEP, ID_SEP2 = 1, 2, 3, 4, 9, 10
 
 
+def sound(name):
+    subprocess.Popen([ATOMTERM + "-sounds", "play", name], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+
+
 def on_ac_power() -> bool:
     mains = [p for p in Path("/sys/class/power_supply").glob("*")
              if (p / "type").exists() and (p / "type").read_text().strip() == "Mains"]
@@ -84,8 +89,10 @@ class Tray(dbus.service.Object):
         CONF.mkdir(parents=True, exist_ok=True)
         if PAUSE.exists():
             PAUSE.unlink()
+            sound("atomterm-resume")
         else:
             PAUSE.touch()
+            sound("atomterm-pause")
         self.refresh()
 
     def toggle_power(self):

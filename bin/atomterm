@@ -1,0 +1,172 @@
+#!/usr/bin/env bash
+# ATOMTERM — liga/desliga o tema retrô-nuclear no Pop!_OS (COSMIC).
+#   atomterm on [full|cherenkov|robco]   liga (faz backup na primeira vez)
+#   atomterm switch <variante>           troca a variante
+#   atomterm off                         desliga e restaura tudo
+#   atomterm status                      mostra o estado
+#   atomterm pip                         abre o painel de pulso animado
+set -euo pipefail
+
+SELF="$(readlink -f "${BASH_SOURCE[0]}")"
+ROOT="$(cd "$(dirname "$SELF")/.." && pwd)"
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/atomterm"
+STATE="$CONF/atomterm/state"
+BACKUP="$DATA/backup"
+COSMIC="$CONF/cosmic"
+VARIANTS=(full cherenkov robco)
+
+# Arquivos do COSMIC que o tema altera (todos são salvos antes e restaurados no off)
+MANAGED=(
+  com.system76.CosmicBackground/v1/all
+  com.system76.CosmicBackground/v1/same-on-all
+  com.system76.CosmicBackground.Dark/v1/all
+  com.system76.CosmicBackground.Dark/v1/same-on-all
+  com.system76.CosmicTerm/v1/color_schemes_dark
+  com.system76.CosmicTerm/v1/syntax_theme_dark
+)
+BASHRC="$HOME/.bashrc"
+MARK_BEGIN="# >>> atomterm >>>"
+MARK_END="# <<< atomterm <<<"
+
+c() { printf '\e[38;2;61;255;122m%s\e[0m\n' "$*"; }
+info() { printf '\e[38;2;46;155;255m[ATOMTERM]\e[0m %s\n' "$*"; }
+die() { printf '\e[38;2;255;176;0m[ATOMTERM] ERRO:\e[0m %s\n' "$*" >&2; exit 1; }
+
+is_on() { [[ -f $STATE ]]; }
+valid() { local v; for v in "${VARIANTS[@]}"; do [[ $v == "$1" ]] && return 0; done; return 1; }
+
+scheme_name() {
+  case $1 in full) echo "ATOMTERM Completa" ;; cherenkov) echo "ATOMTERM Cherenkov" ;; robco) echo "ATOMTERM RobCo" ;; esac
+}
+
+backup() {
+  [[ -d $BACKUP ]] && return 0            # já existe: nunca sobrescreve o original
+  mkdir -p "$BACKUP/files"
+  : > "$BACKUP/manifest"
+  local f
+  for f in "${MANAGED[@]}"; do
+    if [[ -e $COSMIC/$f ]]; then
+      mkdir -p "$BACKUP/files/$(dirname "$f")"
+      cp -a "$COSMIC/$f" "$BACKUP/files/$f"
+      echo "existe $f" >> "$BACKUP/manifest"
+    else
+      echo "ausente $f" >> "$BACKUP/manifest"
+    fi
+  done
+  cp -a "$BASHRC" "$BACKUP/bashrc.copia-de-seguranca" 2>/dev/null || true
+  date '+%F %T' > "$BACKUP/criado-em"
+  info "Backup das configurações originais salvo em $BACKUP"
+}
+
+restore() {
+  [[ -f $BACKUP/manifest ]] || { info "Nenhum backup encontrado; nada a restaurar."; return 0; }
+  local kind f
+  while read -r kind f; do
+    if [[ $kind == existe ]]; then
+      mkdir -p "$COSMIC/$(dirname "$f")"
+      cp -a "$BACKUP/files/$f" "$COSMIC/$f"
+    else
+      rm -f "$COSMIC/$f"
+    fi
+  done < "$BACKUP/manifest"
+  rm -rf "$BACKUP"
+}
+
+write_cfg() { mkdir -p "$(dirname "$COSMIC/$1")"; printf '%s' "$2" > "$COSMIC/$1"; }
+
+apply_wallpaper() {
+  local img="$DATA/wallpapers/atomterm-$1.png"
+  [[ -f $img ]] || { info "Gerando wallpapers..."; "$ROOT/build-wallpapers.sh"; }
+  local cfg
+  cfg="$(cat <<EOF
+(
+    output: "all",
+    source: Path("$img"),
+    filter_by_theme: false,
+    rotation_frequency: 3600,
+    transition_duration: 800,
+    filter_method: Lanczos,
+    scaling_mode: Zoom,
+    sampling_method: Alphanumeric,
+)
+EOF
+)"
+  local d
+  for d in com.system76.CosmicBackground com.system76.CosmicBackground.Dark; do
+    write_cfg "$d/v1/all" "$cfg"
+    write_cfg "$d/v1/same-on-all" "true"
+  done
+}
+
+apply_terminal() {
+  write_cfg com.system76.CosmicTerm/v1/color_schemes_dark "$(cat "$ROOT/share/term-schemes.ron")"
+  write_cfg com.system76.CosmicTerm/v1/syntax_theme_dark "\"$(scheme_name "$1")\""
+}
+
+bashrc_add() {
+  grep -qF "$MARK_BEGIN" "$BASHRC" 2>/dev/null && return 0
+  printf '\n%s\n[ -f "%s" ] && . "%s"\n%s\n' "$MARK_BEGIN" "$ROOT/share/atomterm.bash" "$ROOT/share/atomterm.bash" "$MARK_END" >> "$BASHRC"
+}
+
+bashrc_remove() {
+  grep -qF "$MARK_BEGIN" "$BASHRC" 2>/dev/null || return 0
+  local tmp; tmp="$(mktemp)"
+  awk -v b="$MARK_BEGIN" -v e="$MARK_END" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$BASHRC" > "$tmp"
+  # remove a linha em branco que o atomterm adicionou antes do bloco
+  sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$tmp"
+  cat "$tmp" > "$BASHRC"; rm -f "$tmp"
+}
+
+apply() {
+  local v=$1
+  mkdir -p "$(dirname "$STATE")"
+  echo "$v" > "$STATE"
+  apply_wallpaper "$v"
+  apply_terminal "$v"
+  bashrc_add
+}
+
+cmd_on() {
+  local v=${1:-full}
+  valid "$v" || die "variante inválida: $v (use: ${VARIANTS[*]})"
+  backup
+  apply "$v"
+  info "Tema LIGADO · variante: $(scheme_name "$v")"
+  info "Abra um novo terminal para ver o prompt e a animação de boot."
+}
+
+cmd_switch() {
+  [[ -n ${1:-} ]] || die "informe a variante: ${VARIANTS[*]}"
+  is_on || die "o tema está desligado; use: atomterm on $1"
+  valid "$1" || die "variante inválida: $1"
+  apply "$1"
+  info "Variante trocada para: $(scheme_name "$1")"
+}
+
+cmd_off() {
+  is_on || [[ -d $BACKUP ]] || { info "O tema já está desligado."; return 0; }
+  restore
+  bashrc_remove
+  rm -f "$STATE"
+  info "Tema DESLIGADO · configurações originais restauradas."
+  info "Abra um novo terminal para voltar ao prompt padrão."
+}
+
+cmd_status() {
+  if is_on; then
+    info "LIGADO · variante: $(scheme_name "$(<"$STATE")")"
+    [[ -f $BACKUP/criado-em ]] && info "Backup original de: $(<"$BACKUP/criado-em")"
+  else
+    info "DESLIGADO"
+  fi
+}
+
+case ${1:-help} in
+  on)     cmd_on "${2:-}" ;;
+  off)    cmd_off ;;
+  switch) cmd_switch "${2:-}" ;;
+  status) cmd_status ;;
+  pip)    exec python3 "$ROOT/bin/atomterm-pip" ;;
+  *)      sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+esac

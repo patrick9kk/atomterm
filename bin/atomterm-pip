@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""ATOMTERM PIP — painel de pulso animado no terminal (inspirado no Pip-Boy).
+
+Abas: STAT (mascote andando + medidores reais), SIS, RÁDIO (onda), MAPA (radar).
+Teclas: 1-4 ou ←/→ trocam de aba · Q sai. Só usa a biblioteca padrão do Python.
+"""
+import math, os, random, select, shutil, socket, sys, termios, time, tty, platform
+from pathlib import Path
+
+STATE = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm" / "state"
+PALETTES = {  # principal, destaque, branco-quente, aviso, apagado, fundo
+    "full":      ((61, 255, 122), (46, 155, 255), (255, 255, 255), (255, 176, 0), (31, 158, 82), (2, 10, 16)),
+    "cherenkov": ((143, 220, 255), (46, 155, 255), (230, 248, 255), (255, 90, 122), (58, 134, 212), (2, 8, 20)),
+    "robco":     ((51, 255, 102), (51, 255, 102), (182, 255, 200), (255, 176, 0), (26, 156, 64), (2, 10, 4)),
+}
+variant = STATE.read_text().strip() if STATE.exists() else "full"
+FG, AC, HI, WN, DM, BG = (f"\x1b[38;2;{r};{g};{b}m" for r, g, b in PALETTES.get(variant, PALETTES["full"]))
+BGC = "\x1b[48;2;%d;%d;%dm" % PALETTES.get(variant, PALETTES["full"])[5]
+R = "\x1b[0m"
+TABS = ["STAT", "SIS", "RÁDIO", "MAPA"]
+
+# ---------------------------------------------------------------- dados reais
+_prev = None
+def cpu_pct():
+    global _prev
+    v = list(map(int, open("/proc/stat").readline().split()[1:]))
+    idle, total = v[3] + v[4], sum(v)
+    if _prev is None:
+        _prev = (idle, total); return 0.0
+    di, dt = idle - _prev[0], total - _prev[1]
+    _prev = (idle, total)
+    return 100.0 * (1 - di / dt) if dt else 0.0
+
+def mem_pct():
+    m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+    return 100.0 * (1 - m["MemAvailable"] / m["MemTotal"])
+
+def temp_c():
+    best = None
+    for z in Path("/sys/class/thermal").glob("thermal_zone*/temp"):
+        try: t = int(z.read_text()) / 1000
+        except Exception: continue
+        best = t if best is None or t > best else best
+    return best
+
+def disk_pct():
+    s = os.statvfs("/")
+    return 100.0 * (1 - s.f_bavail / s.f_blocks)
+
+def battery():
+    for b in Path("/sys/class/power_supply").glob("BAT*/capacity"):
+        try: return int(b.read_text())
+        except Exception: pass
+    return None
+
+def uptime():
+    s = int(float(open("/proc/uptime").read().split()[0]))
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+def monitors():
+    return sum(1 for p in Path("/sys/class/drm").glob("card*-*/status") if p.read_text().strip() == "connected")
+
+def ip_addr():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("10.255.255.255", 1))
+        ip = s.getsockname()[0]; s.close(); return ip
+    except Exception:
+        return "OFFLINE"
+
+STATIC = {
+    "KERNEL": platform.release(),
+    "HOST": socket.gethostname().upper(),
+    "SESSÃO": (os.environ.get("XDG_CURRENT_DESKTOP", "?") + " / " + os.environ.get("XDG_SESSION_TYPE", "?")).upper(),
+    "GPU": "NVIDIA ATIVO" if Path("/proc/driver/nvidia/version").exists() else "INTEGRADA",
+}
+
+# ---------------------------------------------------------------- mascote (original)
+HEAD = ["    o    ", "   .-.   ", "  ([==]) "]
+WALK = [  # 4 quadros de caminhada
+    ["  /|@|\\  ", " / | | \\ ", "   / \\   ", "  /   \\  "],
+    ["  /|@|\\  ", "  || ||  ", "   | |   ", "   / |   "],
+    ["  \\|@|/  ", "   | |   ", "   |\\    ", "   | \\   "],
+    ["  /|@|\\  ", "  || ||  ", "   | |   ", "   | \\   "],
+]
+
+def bar(p, n):
+    k = max(0, min(n, round(p / 100 * n)))
+    return "█" * k + "░" * (n - k)
+
+# ---------------------------------------------------------------- render
+def render(tab, t, data, W, H):
+    lines = []
+    inner = W - 2
+    # abas
+    row = ""
+    cell = inner // len(TABS)
+    for i, name in enumerate(TABS):
+        label = name.center(cell)
+        row += (HI + "\x1b[4m" + label + "\x1b[24m" + FG) if i == tab else (DM + label + FG)
+    row += " " * (inner - cell * len(TABS))
+    lines.append(row)
+    lines.append(DM + "─" * inner + FG)
+    body_h = H - 6
+    body = [""] * body_h
+
+    if tab == 0:  # STAT
+        f = WALK[int(t * 4) % 4]
+        bob = int(t * 8) % 2
+        fig = HEAD + f
+        floor_off = int(t * 12) % 4
+        floor = ("━ ━ " * (inner))[floor_off:floor_off + 11]
+        cpu, mem, tmp, dsk = data["cpu"], data["mem"], data["temp"], data["disk"]
+        bw = max(10, inner - 34)
+        meters = [
+            ("CPU", f"{cpu:5.1f}%", bar(cpu, bw), FG),
+            ("MEMÓRIA", f"{mem:5.1f}%", bar(mem, bw), AC),
+            ("TEMP.", f"{tmp:5.1f}°C" if tmp is not None else "   ?  ", bar(((tmp or 20) - 20) / 80 * 100, bw), WN),
+            ("DISCO /", f"{dsk:5.1f}%", bar(dsk, bw), HI),
+        ]
+        for i in range(body_h):
+            left = " " * 11
+            fi = i - 1 - bob
+            if 0 <= fi < len(fig):
+                left = (AC if fi == 0 else HI) + fig[fi].ljust(11) + FG
+            elif fi == len(fig):
+                left = DM + floor + FG
+            elif fi == len(fig) + 1:
+                left = DM + " OPERADOR  " + FG
+            right = ""
+            mi = i - 1
+            if 0 <= mi < len(meters) * 2:
+                name, val, b, col = meters[mi // 2]
+                right = (DM + name.ljust(bw - 8) + FG + val.rjust(8)) if mi % 2 == 0 else (col + b + FG)
+            elif mi == len(meters) * 2 + 1:
+                right = DM + "CONTENÇÃO: " + AC + "ESTÁVEL" + FG
+            body[i] = " " + left + "   " + right
+
+    elif tab == 1:  # SIS — linhas aparecem uma a uma
+        items = [("OPERADOR", os.environ.get("USER", "?").upper()), ("HOST", STATIC["HOST"]),
+                 ("KERNEL", STATIC["KERNEL"]), ("SESSÃO", STATIC["SESSÃO"]), ("TEMPO ATIVO", uptime()),
+                 ("ENDEREÇO IP", data["ip"]), ("GPU", STATIC["GPU"]), ("MONITORES", f"{data['mon']} CONECTADOS"),
+                 ("DATA", time.strftime("%d/%m/%Y"))]
+        shown = int(data["tab_age"] / 0.12)
+        for i, (k, v) in enumerate(items):
+            if i + 1 < body_h and i < shown:
+                body[i + 1] = "  " + DM + k.ljust(14, ".") + " " + HI + v + FG
+
+    elif tab == 2:  # RÁDIO — osciloscópio
+        h = body_h - 5
+        w = inner - 4
+        grid = [[" "] * w for _ in range(h)]
+        for x in range(w):
+            k = x / w
+            amp = (.35 + .25 * math.sin(t * 1.7)) * math.sin(k * math.pi)
+            y = amp * (math.sin(k * 22 + t * 6) * .6 + math.sin(k * 57 - t * 9) * .3 + math.sin(k * 7 + t * 2) * .4)
+            row_ = int((1 - (y + 1) / 2) * (h - 1))
+            grid[max(0, min(h - 1, row_))][x] = "•"
+        mid = h // 2
+        for i in range(h):
+            line = "".join(grid[i]).replace(" ", "·" if i == mid else " ")
+            body[i] = "  " + (AC + line.replace("·", DM + "·" + AC) if "•" in line else DM + line) + FG
+        st = ["♪ RÁDIO NÚCLEO 101.3", "  SINAL DE EMERGÊNCIA", "  JAZZ ATÔMICO 88.7"]
+        for i, s in enumerate(st):
+            on = i == 0 and int(t * 1.5) % 2 == 0
+            body[h + 1 + i] = "  " + ((HI if on else FG) if i == 0 else DM) + s + FG
+
+    else:  # MAPA — radar com varredura
+        h = body_h - 1
+        w = inner - 2
+        cx, cy = w / 2, h / 2
+        rad = min(cx / 2.1, cy)   # caracteres são ~2x mais altos que largos
+        sweep = (t * 1.2) % (2 * math.pi)
+        random.seed(42)
+        blips = [(random.uniform(0, 2 * math.pi), random.uniform(.25, .9)) for _ in range(7)]
+        for y in range(h):
+            line = ""
+            for x in range(w):
+                dx, dy = (x - cx) / 2.1, (y - cy)
+                d = math.hypot(dx, dy) / rad
+                a = math.atan2(dy, dx) % (2 * math.pi)
+                behind = (sweep - a) % (2 * math.pi)
+                ch, col = " ", FG
+                if d <= 1:
+                    if abs(d - 1) < .05 or abs(d - .5) < .03: ch, col = "·", DM
+                    if abs(dx) < .3 or abs(dy) < .5: ch, col = "·", DM
+                    if behind < .5: ch, col = ("▓" if behind < .08 else "▒" if behind < .25 else "░"), AC
+                    for ba, br in blips:
+                        bx, by = cx + math.cos(ba) * br * rad * 2.1, cy + math.sin(ba) * br * rad
+                        if abs(x - bx) < .6 and abs(y - by) < .6:
+                            age = (sweep - ba) % (2 * math.pi)
+                            ch, col = ("◆", HI) if age < 2.5 else ("◇", DM)
+                    if abs(dx) < .4 and abs(dy) < .5: ch, col = "@", HI
+                line += col + ch
+            body[y] = " " + line + FG
+        body[0] = body[0][:0] + "  " + DM + "N" + FG
+        if h + 0 < body_h:
+            body[h] = "  " + HI + "@" + DM + " VOCÊ ESTÁ AQUI   " + HI + "◆" + DM + " SINAL DETECTADO" + FG
+
+    lines += body
+    lines.append(DM + "─" * inner + FG)
+    bat = data["bat"]
+    hp = f"HP {bar(bat, 8)} {bat}" if bat is not None else "HP ▮▮▮▮▮▮▮▮ AC"
+    clock = time.strftime("%H:%M:%S")
+    rad = "☢ 0.03 mSv"
+    gap = inner - len(hp) - len(clock) - len(rad) - 2
+    lines.append(" " + FG + hp + " " * (gap // 2) + HI + clock + FG + " " * (gap - gap // 2) + AC + rad + FG + " ")
+    lines.append(DM + "[1-4 / ← →] ABA   [Q] SAIR".center(inner) + FG)
+    return lines
+
+def visible_len(s):
+    out, i = 0, 0
+    while i < len(s):
+        if s[i] == "\x1b":
+            while i < len(s) and s[i] != "m": i += 1
+        else:
+            out += 1
+        i += 1
+    return out
+
+def frame(tab, t, data):
+    cols, rows = shutil.get_terminal_size()
+    W, H = min(cols, 78), min(rows - 1, 26)
+    if W < 50 or H < 18:
+        return "\x1b[H\x1b[2J" + WN + "AUMENTE A JANELA (mín. 50x19)" + R
+    x0, y0 = (cols - W) // 2 + 1, (rows - H) // 2 + 1
+    title = " NUCLEUS INDUSTRIES · PAINEL DE PULSO "
+    out = [BGC, "\x1b[H\x1b[2J" if data["clear"] else "\x1b[H"]
+    out.append(f"\x1b[{y0};{x0}H" + AC + "╔" + title.center(W - 2, "═").replace(title, HI + title + AC) + "╗")
+    for i, line in enumerate(render(tab, t, data, W, H)):
+        pad = (W - 2) - visible_len(line)
+        out.append(f"\x1b[{y0 + 1 + i};{x0}H" + AC + "║" + FG + line + " " * max(0, pad) + AC + "║")
+    out.append(f"\x1b[{y0 + H - 1};{x0}H" + AC + "╚" + "═" * (W - 2) + "╝" + R)
+    return "".join(out)
+
+def main():
+    if not sys.stdout.isatty():
+        print("atomterm pip precisa de um terminal."); return
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    sys.stdout.write("\x1b[?1049h\x1b[?25l"); sys.stdout.flush()
+    tab, t0, tab_t, last_key, last_size = 0, time.time(), time.time(), 0.0, None
+    data = {"ip": ip_addr(), "mon": monitors(), "cpu": cpu_pct(), "mem": mem_pct(), "temp": temp_c(),
+            "disk": disk_pct(), "bat": battery()}
+    slow = 0.0
+    try:
+        tty.setcbreak(fd)
+        while True:
+            now = time.time()
+            if now - slow > 1:
+                data.update(cpu=cpu_pct(), mem=mem_pct(), temp=temp_c(), disk=disk_pct(), bat=battery()); slow = now
+            if now - last_key > 20 and now - tab_t > 8:          # alterna sozinho se ninguém mexer
+                tab, tab_t = (tab + 1) % 4, now
+            size = shutil.get_terminal_size()
+            data["clear"] = size != last_size; last_size = size
+            data["tab_age"] = now - tab_t
+            sys.stdout.write(frame(tab, now - t0, data)); sys.stdout.flush()
+            if select.select([sys.stdin], [], [], 1 / 15)[0]:
+                k = os.read(fd, 8).decode(errors="ignore")
+                last_key = now
+                if k.lower() in ("q", "\x1b") : break
+                if k in "1234" and k: tab, tab_t = int(k) - 1, now
+                elif k in ("\x1b[C", "\t", "l"): tab, tab_t = (tab + 1) % 4, now
+                elif k in ("\x1b[D", "h"): tab, tab_t = (tab - 1) % 4, now
+                data["clear"] = True
+    except KeyboardInterrupt:
+        pass
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+        sys.stdout.write(R + "\x1b[?25h\x1b[?1049l"); sys.stdout.flush()
+
+if __name__ == "__main__":
+    main()

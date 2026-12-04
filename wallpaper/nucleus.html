@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<!-- ATOMTERM · wallpaper animado: núcleo atômico feito só de letras e símbolos.
+     Uso: nucleus.html?v=full|cherenkov|robco  (&still=1 congela um quadro para exportar PNG) -->
+<html lang="pt-BR"><head><meta charset="UTF-8"><title>ATOMTERM · núcleo</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100%;height:100%}</style>
+</head><body><canvas id="c"></canvas>
+<script>
+const q = new URLSearchParams(location.search);
+let V = q.get('v') || 'full';
+const STILL = q.has('still');
+
+/* ---------- paletas: cada lista é um gradiente escuro → claro ---------- */
+const PAL = {
+  full: {
+    bg: [2, 10, 16],
+    proton:  [[10, 40, 90], [46, 155, 255], [191, 244, 255], [255, 255, 255]],
+    neutron: [[8, 50, 25], [31, 158, 82], [61, 255, 122], [210, 255, 225]],
+    hot:     [[60, 25, 0], [255, 120, 20], [255, 190, 60], [255, 245, 210]],   // núcleons energizados
+    orbits:  [[46, 155, 255], [255, 176, 0], [190, 130, 255]],          // azul · âmbar · violeta
+    electron: [255, 255, 255],
+    halo:    [[20, 40, 90], [90, 60, 200], [46, 155, 255], [60, 230, 210], [220, 255, 240]],
+    noise:   [[31, 158, 82], [46, 155, 255], [255, 176, 0], [190, 130, 255], [255, 90, 140]],
+  },
+  cherenkov: {
+    bg: [2, 8, 20],
+    proton:  [[10, 35, 80], [46, 155, 255], [191, 244, 255], [255, 255, 255]],
+    neutron: [[8, 30, 60], [40, 110, 200], [111, 211, 255], [220, 245, 255]],
+    hot:     [[30, 20, 80], [130, 100, 255], [190, 170, 255], [240, 235, 255]],
+    orbits:  [[111, 211, 255], [80, 120, 255], [150, 230, 255]],
+    electron: [230, 248, 255],
+    halo:    [[16, 30, 94], [60, 80, 220], [46, 155, 255], [120, 220, 255], [230, 248, 255]],
+    noise:   [[58, 134, 212], [100, 120, 255], [120, 220, 255]],
+  },
+  robco: {
+    bg: [2, 10, 4],
+    proton:  [[10, 50, 20], [51, 255, 102], [182, 255, 200], [240, 255, 245]],
+    neutron: [[6, 35, 14], [26, 156, 64], [90, 220, 120], [182, 255, 200]],
+    hot:     [[50, 50, 0], [200, 230, 40], [240, 255, 120], [250, 255, 220]],
+    orbits:  [[51, 255, 102], [180, 255, 60], [80, 255, 200]],
+    electron: [230, 255, 235],
+    halo:    [[13, 60, 32], [30, 140, 60], [51, 255, 102], [180, 255, 120], [230, 255, 235]],
+    noise:   [[26, 156, 64], [120, 200, 40], [40, 200, 140]],
+  },
+};
+/* rampa de densidade visual: do mais vazio ao mais "cheio" */
+const RAMP = ' .·:;-~=+*ox%#&@';
+const GLYPHS = '01ΣΔΨΩλμπ∴∵≡±×÷√∞≈☢⚛';      // ruído de fundo
+const TRAIL = '@●•∙·';
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let W, H, CW, CH, COLS, ROWS, zb, chars, colr, colg, colb;
+
+function resize() {
+  const dpr = devicePixelRatio || 1;
+  const fw = +q.get('w'), fh = +q.get('h');                 // tamanho fixo (exportação)
+  W = cv.width = fw || innerWidth * dpr; H = cv.height = fh || innerHeight * dpr;
+  CH = Math.max(8, Math.round(H / 115));         // ~115 linhas de caracteres em qualquer tela
+  CW = Math.round(CH * 0.6);
+  COLS = Math.ceil(W / CW); ROWS = Math.ceil(H / CH);
+  const n = COLS * ROWS;
+  zb = new Float32Array(n); chars = new Uint8Array(n);
+  colr = new Uint8Array(n); colg = new Uint8Array(n); colb = new Uint8Array(n);
+  ctx.font = `${CH}px 'Fira Mono','DejaVu Sans Mono',monospace`;
+  ctx.textBaseline = 'top';
+  buildBlueprint();
+}
+
+/* ---------- malha azul de prancha de engenharia (pré-desenhada uma vez) ---------- */
+var grid;
+function buildBlueprint() {
+  grid = document.createElement('canvas'); grid.width = W; grid.height = H;
+  const g = grid.getContext('2d'), B = '46,155,255';
+  const cx = W / 2, cy = H / 2, S0 = Math.min(W, H) * 0.105, u = H / 1600;
+  const minor = Math.round(H / 64), major = minor * 5;
+  const line = (x1, y1, x2, y2) => { g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke(); };
+  // grade fina e grade principal, alinhadas ao centro
+  for (const [step, a, w] of [[minor, .07, 1], [major, .17, 1.4]]) {
+    g.strokeStyle = `rgba(${B},${a})`; g.lineWidth = w * u;
+    for (let x = cx % step; x < W; x += step) line(x, 0, x, H);
+    for (let y = cy % step; y < H; y += step) line(0, y, W, y);
+  }
+  // linhas de centro (traço-ponto)
+  g.strokeStyle = `rgba(${B},.35)`; g.lineWidth = 1.5 * u; g.setLineDash([40 * u, 10 * u, 6 * u, 10 * u]);
+  line(0, cy, W, cy); line(cx, 0, cx, H);
+  // círculos de construção
+  g.setLineDash([14 * u, 10 * u]);
+  [2.1, 3.25, 4.4].forEach(k => { g.beginPath(); g.arc(cx, cy, S0 * k, 0, Math.PI * 2); g.stroke(); });
+  g.setLineDash([]);
+  // cota de raio com setas
+  const font = (px) => `${px * u}px 'Fira Mono','DejaVu Sans Mono',monospace`;
+  g.fillStyle = `rgba(${B},.6)`; g.strokeStyle = `rgba(${B},.55)`; g.lineWidth = 1.5 * u; g.font = font(22);
+  const ang = -Math.PI / 4, R = S0 * 4.4, ex = cx + Math.cos(ang) * R, ey = cy + Math.sin(ang) * R;
+  line(cx, cy, ex, ey);
+  const arrow = (x, y, a) => { g.beginPath(); g.moveTo(x, y); g.lineTo(x - Math.cos(a - .3) * 18 * u, y - Math.sin(a - .3) * 18 * u); g.lineTo(x - Math.cos(a + .3) * 18 * u, y - Math.sin(a + .3) * 18 * u); g.fill(); };
+  arrow(ex, ey, ang);
+  g.fillText('R 4.40 fm', ex + 14 * u, ey - 8 * u);
+  // cota horizontal do núcleo
+  const yd = cy + S0 * 3.75, xa = cx - S0 * 1.9, xb = cx + S0 * 1.9;
+  line(xa, cy + S0 * 2.0, xa, yd + 14 * u); line(xb, cy + S0 * 2.0, xb, yd + 14 * u); line(xa, yd, xb, yd);
+  arrow(xa, yd, Math.PI); arrow(xb, yd, 0);
+  g.textAlign = 'center'; g.fillText('Ø 3.80 fm — NÚCLEO', cx, yd - 30 * u); g.textAlign = 'left';
+  // marcas de canto
+  g.strokeStyle = `rgba(${B},.5)`; g.lineWidth = 2 * u; const m = 40 * u, k = 60 * u;
+  [[m, m, 1, 1], [W - m, m, -1, 1], [m, H - m, 1, -1], [W - m, H - m, -1, -1]].forEach(([x, y, sx, sy]) => { line(x, y, x + k * sx, y); line(x, y, x, y + k * sy); });
+  // régua com graduação na borda superior
+  g.strokeStyle = `rgba(${B},.3)`; g.lineWidth = 1 * u;
+  for (let x = cx % minor, i = 0; x < W; x += minor, i++) line(x, 0, x, ((Math.round((x - cx) / minor) % 5) ? 10 : 22) * u);
+  // carimbo (bloco de título) no canto inferior direito
+  const bw = 620 * u, bh = 150 * u, bx = W - bw - 70 * u, by = H - bh - 70 * u;
+  g.strokeStyle = `rgba(${B},.55)`; g.lineWidth = 2 * u; g.strokeRect(bx, by, bw, bh);
+  g.lineWidth = 1 * u; line(bx, by + 50 * u, bx + bw, by + 50 * u); line(bx, by + 100 * u, bx + bw, by + 100 * u); line(bx + 380 * u, by + 50 * u, bx + 380 * u, by + bh);
+  g.fillStyle = `rgba(${B},.75)`; g.font = font(26); g.fillText('NUCLEUS INDUSTRIES', bx + 18 * u, by + 33 * u);
+  g.font = font(18); g.fillStyle = `rgba(${B},.6)`;
+  g.fillText('NÚCLEO ATÔMICO · ISOMÉTRICA', bx + 18 * u, by + 82 * u);
+  g.fillText('DES. Nº AT-001', bx + 398 * u, by + 82 * u);
+  g.fillText('ESCALA 1 : 1E-15', bx + 18 * u, by + 132 * u);
+  g.fillText('FOLHA 1/1 · REV. A', bx + 398 * u, by + 132 * u);
+}
+addEventListener('resize', resize); resize();
+
+/* ---------- núcleo: prótons e nêutrons em camadas (esfera de Fibonacci) ---------- */
+const nucleons = [];
+function shell(n, r, offset) {
+  const ga = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (i + .5) / n * 2, rr = Math.sqrt(1 - y * y), th = i * ga + offset;
+    nucleons.push({ x: Math.cos(th) * rr * r, y: y * r, z: Math.sin(th) * rr * r, p: (nucleons.length % 2) === 0, e: (nucleons.length % 7) === 3 });
+  }
+}
+nucleons.push({ x: 0, y: 0, z: 0, p: true });
+shell(8, .5, 0); shell(18, .95, .7); shell(30, 1.38, 1.3);
+
+const ORBITS = [
+  { rx: 4.3, ry: 2.1, tilt: 0.0,  spin: 1.0,  speed: 1.1 },
+  { rx: 4.3, ry: 2.1, tilt: 1.05, spin: -0.7, speed: 0.85 },
+  { rx: 4.3, ry: 2.1, tilt: 2.1,  spin: 0.5,  speed: 1.35 },
+];
+
+const L = (() => { const v = [-.55, -.6, .58], m = Math.hypot(...v); return v.map(a => a / m); })();
+const lerp3 = (stops, t) => {
+  t = Math.max(0, Math.min(.9999, t)) * (stops.length - 1);
+  const i = Math.floor(t), f = t - i, a = stops[i], b = stops[i + 1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+};
+const hash = (x, y, s) => { let h = x * 374761393 + y * 668265263 + s * 2147483647; h = (h ^ (h >> 13)) * 1274126177; return ((h ^ (h >> 16)) >>> 0) / 4294967295; };
+
+function put(i, z, ch, c) {
+  if (z < zb[i]) return;
+  zb[i] = z; chars[i] = ch; colr[i] = c[0]; colg[i] = c[1]; colb[i] = c[2];
+}
+
+let last = 0;
+function frame(ms) {
+  if (!STILL) requestAnimationFrame(frame);
+  if (!STILL && ms - last < 1000 / 30) return;     // limita a 30 fps
+  last = ms;
+  const t = STILL ? 4.2 : ms / 1000;
+  const P = PAL[V] || PAL.full;
+  const n = COLS * ROWS;
+  zb.fill(-1e9); chars.fill(0);
+
+  const cx = W / 2, cy = H / 2;
+  const S = Math.min(W, H) * 0.105 * (1 + Math.sin(t * 1.6) * 0.02);   // escala (pulsa de leve)
+  const ay = t * 0.35, ax = 0.35 + Math.sin(t * 0.23) * 0.25;
+  const cya = Math.cos(ay), sya = Math.sin(ay), cxa = Math.cos(ax), sxa = Math.sin(ax);
+  const rot = (x, y, z) => {               // gira em Y e depois em X
+    const x1 = x * cya + z * sya, z1 = -x * sya + z * cya;
+    return [x1, y * cxa - z1 * sxa, y * sxa + z1 * cxa];
+  };
+
+  /* 1. halo Cherenkov + ruído de símbolos no fundo */
+  const seed = Math.floor(t * 3);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const px = (c + .5) * CW - cx, py = (r + .5) * CH - cy;
+    const d = Math.hypot(px, py) / (S * 3.1);
+    const i = r * COLS + c;
+    const halo = Math.exp(-d * d * 1.6) * (0.75 + 0.25 * Math.sin(t * 2 - d * 6));
+    const h = hash(c, r, seed + ((c * 7 + r * 13) % 5));
+    if (halo > 0.08 && h < halo * 0.45) {
+      const k = Math.min(4, 1 + Math.floor(halo * 4));
+      put(i, -1000, k, lerp3(P.halo, halo).map(v => v * (0.45 + halo * 0.5)));
+    } else if (h > 0.993) {
+      const nc = P.noise[Math.floor(hash(c, r, 99) * P.noise.length)];
+      put(i, -2000, 100 + Math.floor(hash(r, c, seed) * GLYPHS.length), nc.map(v => v * (0.3 + (h - .993) * 40)));
+    }
+  }
+
+  /* 2. órbitas e elétrons */
+  ORBITS.forEach((o, k) => {
+    const N = 420, ct = Math.cos(o.tilt), st = Math.sin(o.tilt);
+    const head = (t * o.speed + k * 2.1) % (Math.PI * 2);
+    for (let j = 0; j < N; j++) {
+      const a = j / N * Math.PI * 2;
+      let x = Math.cos(a) * o.rx, y = Math.sin(a) * o.ry, z = 0;
+      [x, z] = [x, y * 0.0];                                     // plano da órbita
+      const yy = y * Math.cos(.9), zz = y * Math.sin(.9);      // inclina a elipse
+      const x2 = x * ct - zz * st, z2 = x * st + zz * ct;     // gira em torno do eixo vertical
+      const [X, Y, Z] = rot(x2, yy, z2);
+      const c = Math.floor((cx + X * S) / CW), r = Math.floor((cy + Y * S) / CH);
+      if (c < 0 || r < 0 || c >= COLS || r >= ROWS) continue;
+      let da = (head - a + Math.PI * 4) % (Math.PI * 2);        // distância até o elétron
+      const depth = 0.45 + 0.55 * (Z + 4.3) / 8.6;
+      if (da < 0.5) {                                          // elétron + rastro
+        const ti = Math.min(TRAIL.length - 1, Math.floor(da / 0.5 * TRAIL.length));
+        const ec = ti === 0 ? P.electron : P.orbits[k];          // elétron branco, rastro na cor da órbita
+        put(r * COLS + c, Z * S + 10, 200 + ti, ec.map(v => Math.min(255, v * (1 - da) * depth + 40)));
+        if (ti === 0) for (const [dc, dr] of [[-1,0],[1,0],[0,-1],[0,1]]) {   // brilho em volta do elétron
+          const cc = c + dc, rr = r + dr;
+          if (cc >= 0 && rr >= 0 && cc < COLS && rr < ROWS) put(rr * COLS + cc, Z * S + 9, 9, P.orbits[k].map(v => v * depth));
+        }
+      } else {
+        const a2 = a + 0.02, xa2 = Math.cos(a2) * o.rx, ya2 = Math.sin(a2) * o.ry;
+        const yb = ya2 * Math.cos(.9), zb2 = ya2 * Math.sin(.9);
+        const [X2, Y2] = rot(xa2 * ct - zb2 * st, yb, xa2 * st + zb2 * ct);
+        const ang = Math.atan2((Y2 - Y) * S / CH * CW, (X2 - X) * S); // direção da curva na tela
+        const oct = ((Math.round(ang / (Math.PI / 4)) % 4) + 4) % 4;
+        put(r * COLS + c, Z * S, 50 + oct, P.orbits[k].map(v => v * (0.5 + depth * 0.5)));
+      }
+    }
+  });
+
+  /* 3. núcleo: cada caractere é um "raio" que acerta a esfera mais à frente */
+  const proj = nucleons.map(nu => { const [x, y, z] = rot(nu.x, nu.y, nu.z); return { X: cx + x * S, Y: cy + y * S, Z: z * S, p: nu.p, e: nu.e }; });
+  const rad = S * 0.5, rad2 = rad * rad;
+  const c0 = Math.max(0, Math.floor((cx - S * 2.3) / CW)), c1 = Math.min(COLS - 1, Math.ceil((cx + S * 2.3) / CW));
+  const r0 = Math.max(0, Math.floor((cy - S * 2.3) / CH)), r1 = Math.min(ROWS - 1, Math.ceil((cy + S * 2.3) / CH));
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const px = (c + .5) * CW, py = (r + .5) * CH;
+    let best = -1e9, bn = null, bdx = 0, bdy = 0;
+    for (const nu of proj) {
+      const dx = px - nu.X, dy = py - nu.Y, d2 = dx * dx + dy * dy;
+      if (d2 >= rad2) continue;
+      const zs = nu.Z + Math.sqrt(rad2 - d2);
+      if (zs > best) { best = zs; bn = nu; bdx = dx; bdy = dy; }
+    }
+    if (!bn) continue;
+    const nz = (best - bn.Z) / rad, nx = bdx / rad, ny = bdy / rad;
+    const diff = Math.max(0, nx * L[0] + ny * L[1] + nz * L[2]);
+    const spec = Math.pow(Math.max(0, nz * 0.9 + diff * 0.3), 18) * 0.5;
+    const depth = 0.75 + 0.25 * (bn.Z / (S * 1.6) + 1) / 2;
+    const glowPulse = 0.9 + 0.1 * Math.sin(t * 4 + bn.X * 0.01);
+    const rim = Math.min(1, 0.25 + nz * 1.8);                         // escurece a borda: separa as esferas
+    const b = Math.min(1, (0.2 + diff * 0.7 + spec) * depth * glowPulse * rim);
+    const k = Math.max(1, Math.min(RAMP.length - 1, Math.round(b * (RAMP.length - 1))));
+    put(r * COLS + c, best, k, lerp3(bn.e ? P.hot : bn.p ? P.proton : P.neutron, bn.e ? b * (0.75 + 0.25 * Math.sin(t * 5 + bn.X)) : b));
+  }
+
+  /* 4. desenha a grade de caracteres */
+  const bg = P.bg;
+  ctx.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`; ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(grid, 0, 0);
+  for (let i = 0; i < n; i++) {
+    const ch = chars[i];
+    if (!ch) continue;
+    const s = ch >= 200 ? TRAIL[ch - 200] : ch >= 100 ? GLYPHS[ch - 100] : ch >= 50 ? '-\\|/'[ch - 50] : RAMP[ch];
+    ctx.fillStyle = `rgb(${colr[i]},${colg[i]},${colb[i]})`;
+    ctx.fillText(s, (i % COLS) * CW, Math.floor(i / COLS) * CH);
+  }
+  if (STILL) { const pre = document.createElement('pre'); pre.id = 'png'; pre.textContent = cv.toDataURL('image/png'); document.body.appendChild(pre); document.title = 'done'; }
+}
+STILL ? frame(0) : requestAnimationFrame(frame);
+
+/* permite que a prévia troque a variante sem recarregar */
+addEventListener('message', e => { if (e.data && PAL[e.data.variant]) V = e.data.variant; });
+</script></body></html>

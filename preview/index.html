@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<title>ATOMTERM — Prévia do tema</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+/* ============ PALETAS (estas cores vão para os arquivos .ron / CSS reais) ============ */
+:root, [data-variant="robco"] {
+  --bg:       #020a04;
+  --bg-2:     #06160a;
+  --fg:       #33ff66;
+  --fg-dim:   #1a9c40;
+  --fg-faint: #0d4d20;
+  --accent:   #33ff66;
+  --accent-2: #b6ffc8;
+  --glow:     rgba(51,255,102,.55);
+  --danger:   #ffb000;
+}
+[data-variant="cherenkov"] {
+  --bg:       #020814;
+  --bg-2:     #06162b;
+  --fg:       #6fd3ff;
+  --fg-dim:   #2e7fd0;
+  --fg-faint: #10345e;
+  --accent:   #2e9bff;
+  --accent-2: #bff4ff;
+  --glow:     rgba(70,170,255,.6);
+  --danger:   #ff5a7a;
+}
+/* COMPLETA: verde = texto do terminal · azul Cherenkov = interface/destaques
+   branco = pontos quentes/títulos · âmbar = avisos */
+[data-variant="full"] {
+  --bg:       #020a10;
+  --bg-2:     #05141c;
+  --fg:       #3dff7a;
+  --fg-dim:   #1f9e52;
+  --fg-faint: #0f3a3a;
+  --border:   #2e7fd0;
+  --accent:   #2e9bff;
+  --accent-2: #bff4ff;
+  --hi:       #ffffff;
+  --title-bg: #e6f8ff;
+  --glow:     rgba(90,220,200,.5);
+  --danger:   #ffb000;
+}
+[data-variant="full"] #cpuB { color: #3dff7a; }
+[data-variant="full"] #ramB { color: #2e9bff; }
+[data-variant="full"] #tmpB { color: #ffb000; }
+[data-variant="full"] #dskB { color: #e6f8ff; }
+[data-variant="full"] .panel .ws span.act { background: #e6f8ff; border-color: #e6f8ff; }
+[data-variant="full"] .dock .ic:nth-child(odd) svg { stroke: #3dff7a; }
+[data-variant="full"] .dock .ic:nth-child(even) svg { stroke: #6fd3ff; }
+[data-variant="full"] #widget h3 { color: #fff; }
+[data-variant="full"] #widget .status b { color: #3dff7a; }
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: #000; overflow: hidden; }
+body {
+  font-family: 'Share Tech Mono', 'VT323', monospace;
+  color: var(--fg);
+  display: flex; flex-direction: column;
+}
+
+/* ============ BARRA DE CONTROLE (fora do "monitor") ============ */
+.controls {
+  display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
+  padding: 8px 14px; background: #111; color: #ccc; font-size: 13px;
+  font-family: system-ui, sans-serif; border-bottom: 1px solid #222;
+}
+.controls b { color: #fff; margin-right: 6px; }
+.controls button {
+  background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px;
+  padding: 5px 12px; cursor: pointer; font: inherit;
+}
+.controls button.on { background: #3a3a3a; color: #fff; border-color: #777; }
+.controls .sep { width: 1px; height: 20px; background: #333; margin: 0 4px; }
+.controls .hint { margin-left: auto; color: #777; }
+
+/* ============ MONITOR ============ */
+.stage { flex: 1; display: grid; place-items: center; padding: 16px; }
+.screen {
+  position: relative; width: min(100%, calc((100vh - 90px) * 1.6));
+  aspect-ratio: 16 / 10; background: var(--bg); overflow: hidden;
+  border-radius: 6px; box-shadow: 0 0 0 2px #1a1a1a, 0 20px 60px rgba(0,0,0,.8);
+  transition: background .4s;
+}
+#wall { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* ============ PAINEL SUPERIOR (COSMIC) ============ */
+.panel {
+  position: absolute; top: 0; left: 0; right: 0; height: 3.4%; z-index: 10;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 1.2%; font-size: clamp(9px, 1.05vw, 15px); letter-spacing: .06em;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  border-bottom: 1px solid var(--fg-faint);
+}
+.panel .ws { display: flex; gap: .6em; }
+.panel .ws span { padding: 0 .5em; border: 1px solid var(--fg-faint); }
+.panel .ws span.act { background: var(--accent); color: var(--bg); border-color: var(--accent); text-shadow: none; }
+.panel .tray { display: flex; gap: 1.2em; }
+.panel .rad { color: var(--accent); }
+
+/* ============ DOCK ============ */
+.dock {
+  position: absolute; bottom: 1.6%; left: 50%; transform: translateX(-50%); z-index: 10;
+  display: flex; gap: .7vw; padding: .5vw .8vw;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  border: 1px solid var(--border, var(--fg-dim));
+}
+.dock .ic {
+  width: 2.8vw; height: 2.8vw; min-width: 26px; min-height: 26px;
+  border: 1px solid var(--fg-faint); display: grid; place-items: center; position: relative;
+}
+.dock .ic svg { width: 62%; height: 62%; stroke: var(--fg); fill: none; stroke-width: 1.6; filter: drop-shadow(0 0 3px var(--glow)); }
+.dock .ic.act { border-color: var(--accent); }
+.dock .ic.act::after { content: ''; position: absolute; bottom: -5px; width: 30%; height: 2px; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.dock .ic:hover { background: var(--fg-faint); }
+
+/* ============ JANELAS ============ */
+.win {
+  position: absolute; z-index: 5; background: color-mix(in srgb, var(--bg) 94%, transparent);
+  border: 1px solid var(--border, var(--fg-dim)); display: flex; flex-direction: column;
+  box-shadow: 0 0 18px rgba(0,0,0,.6), 0 0 1px var(--glow);
+}
+.win.focus { border-color: var(--accent); box-shadow: 0 0 18px rgba(0,0,0,.6), 0 0 12px color-mix(in srgb, var(--accent) 40%, transparent); }
+.win .title {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: .35em .7em; font-size: clamp(9px, .95vw, 14px); letter-spacing: .08em;
+  border-bottom: 1px solid var(--fg-faint);
+}
+.win.focus .title { background: var(--title-bg, var(--accent)); color: var(--bg); text-shadow: none; }
+.win .btns { display: flex; gap: .7em; }
+.win .body { flex: 1; overflow: hidden; padding: .8em 1em; }
+
+/* Terminal */
+#term { left: 4%; top: 9%; width: 52%; height: 60%; }
+#term .body {
+  font-family: 'VT323', monospace; font-size: clamp(12px, 1.45vw, 22px); line-height: 1.15;
+  white-space: pre-wrap;
+}
+.t-hl { color: var(--hi, var(--accent-2)); }
+#pclock { color: var(--hi, var(--fg)); }
+.t-ac { color: var(--accent); }
+.t-dim { color: var(--fg-dim); }
+.t-warn { color: var(--danger); }
+.cursor { display: inline-block; width: .55em; height: 1em; background: var(--fg); vertical-align: -.12em; animation: blink 1s steps(1) infinite; box-shadow: 0 0 6px var(--glow); }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* App GTK de exemplo */
+#app { left: 59%; top: 44%; width: 36%; height: 42%; }
+#app .body { font-size: clamp(9px, .95vw, 14px); display: flex; flex-direction: column; gap: .8em; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 1em; }
+.btn { border: 1px solid var(--border, var(--fg-dim)); padding: .3em 1em; cursor: pointer; letter-spacing: .08em; }
+.btn.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); text-shadow: none; }
+.btn:hover { background: var(--fg-faint); }
+.btn.primary:hover { background: var(--accent-2); }
+.toggle { width: 2.6em; height: 1.3em; border: 1px solid var(--border, var(--fg-dim)); position: relative; cursor: pointer; }
+.toggle::after { content: ''; position: absolute; top: 2px; left: 2px; width: calc(1.3em - 6px); height: calc(1.3em - 6px); background: var(--fg-dim); transition: .2s; }
+.toggle.on { border-color: var(--accent); }
+.toggle.on::after { left: calc(100% - 1.3em + 4px); background: var(--accent); box-shadow: 0 0 6px var(--accent); }
+.list div { padding: .2em .5em; }
+.list div.sel { background: color-mix(in srgb, var(--accent) 25%, transparent); border-left: 2px solid var(--accent); }
+.input { border: 1px solid var(--border, var(--fg-dim)); padding: .3em .6em; flex: 1; color: var(--fg-dim); }
+.input:focus-within, .input.f { border-color: var(--accent); }
+
+/* Widget do reator */
+#widget {
+  position: absolute; right: 3%; top: 8%; width: 26%; z-index: 4;
+  font-size: clamp(9px, .95vw, 14px); letter-spacing: .06em;
+  border: 1px solid var(--fg-faint); padding: .8em 1em;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+}
+#widget h3 { font-weight: normal; color: var(--accent-2); border-bottom: 1px dashed var(--fg-faint); padding-bottom: .4em; margin-bottom: .6em; letter-spacing: .12em; }
+#widget .clock { font-family: 'VT323', monospace; font-size: 2.6em; line-height: 1; color: var(--hi, var(--fg)); }
+#widget .date { color: var(--fg-dim); margin-bottom: .7em; }
+.meter { margin: .35em 0; }
+.meter .lbl { display: flex; justify-content: space-between; }
+.meter .bar { font-family: 'VT323', monospace; font-size: 1.25em; color: var(--accent); letter-spacing: 0; white-space: nowrap; overflow: hidden; }
+#widget .status { margin-top: .6em; color: var(--fg-dim); }
+#widget .status b { color: var(--accent); font-weight: normal; }
+
+/* ============ PAINEL DE PULSO (inspirado no Pip-Boy) ============ */
+#widget.pip { top: 7%; width: 30%; height: 35%; padding: 0; display: flex; flex-direction: column; border-color: var(--border, var(--fg-dim)); }
+.pip .tabs { display: flex; border-bottom: 1px solid var(--border, var(--fg-dim)); }
+.pip .tabs span { flex: 1; text-align: center; padding: .45em 0; cursor: pointer; color: var(--fg-dim); position: relative; letter-spacing: .14em; }
+.pip .tabs span.act { color: var(--hi, var(--fg)); }
+.pip .tabs span.act::after { content: ''; position: absolute; left: 18%; right: 18%; bottom: -1px; height: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+.pip .pages { flex: 1; position: relative; overflow: hidden; }
+.pip section { position: absolute; inset: 0; padding: .7em 1em; opacity: 0; transform: translateX(10%); transition: opacity .3s, transform .3s; pointer-events: none; }
+.pip section.on { opacity: 1; transform: none; pointer-events: auto; animation: glitch .32s steps(4); }
+@keyframes glitch {
+  0%   { clip-path: inset(0 0 72% 0); transform: translateX(-4%); }
+  33%  { clip-path: inset(45% 0 18% 0); transform: translateX(3%); }
+  66%  { clip-path: inset(12% 0 48% 0); transform: translateX(-1%); }
+  100% { clip-path: inset(0); transform: none; }
+}
+.pip .foot { border-top: 1px dashed var(--fg-faint); padding: .35em 1em; display: flex; justify-content: space-between; align-items: center; color: var(--fg-dim); }
+.pip .foot .clock { font-size: 1.5em; }
+.pip .stat { display: grid; grid-template-columns: 36% 1fr; gap: 1em; height: 100%; }
+.pip .mascot { display: flex; flex-direction: column; align-items: center; min-height: 0; }
+.pip .mascot svg { flex: 1; width: 100%; min-height: 0; }
+.pip .mascot svg * { stroke: var(--hi, var(--fg)); fill: none; stroke-width: 3; stroke-linecap: round; }
+.pip .mascot .visor { fill: var(--accent); stroke: none; opacity: .8; animation: visor 3s ease-in-out infinite; }
+.pip .mascot .ant { fill: var(--accent); stroke: none; animation: blink 1.2s steps(1) infinite; }
+.pip .mascot .fig { animation: bob .45s ease-in-out infinite alternate; }
+.pip .mascot .armL { transform-origin: 38px 52px; animation: swing .9s ease-in-out infinite; }
+.pip .mascot .armR { transform-origin: 62px 52px; animation: swing .9s ease-in-out infinite reverse; }
+.pip .mascot .legL { transform-origin: 44px 92px; animation: swing .9s ease-in-out infinite reverse; }
+.pip .mascot .legR { transform-origin: 56px 92px; animation: swing .9s ease-in-out infinite; }
+.pip .mascot .floor { stroke: var(--fg-dim); stroke-dasharray: 8 6; animation: floor .9s linear infinite; }
+.pip .mascot .mlbl { color: var(--fg-dim); font-size: .85em; letter-spacing: .1em; }
+@keyframes swing { 0%,100% { transform: rotate(20deg); } 50% { transform: rotate(-20deg); } }
+@keyframes bob { to { transform: translateY(3px); } }
+@keyframes floor { to { stroke-dashoffset: 28; } }
+@keyframes visor { 0%,100% { opacity: .85; } 50% { opacity: .35; } }
+.pip .sis { list-style: none; line-height: 1.45; }
+.pip .sis b { color: var(--hi, var(--fg)); font-weight: normal; }
+.pip section.on .sis li { animation: reveal .25s both; animation-delay: calc(var(--i) * .12s + .2s); }
+@keyframes reveal { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+.pip #radio { width: 100%; height: 62%; display: block; border: 1px solid var(--fg-faint); }
+.pip .stations { list-style: none; margin-top: .5em; color: var(--fg-dim); line-height: 1.4; }
+.pip .stations li { white-space: pre; }
+.pip .stations .sel { color: var(--hi, var(--fg)); animation: blink 1.6s steps(1) infinite; }
+.pip #radar { width: 100%; height: 100%; display: block; }
+</style>
+</head>
+<body data-variant="full">
+
+<div class="controls">
+  <b>ATOMTERM · prévia</b>
+  <button data-v="full" class="on">COMPLETA</button>
+  <button data-v="cherenkov">CHERENKOV azul</button>
+  <button data-v="robco">ROBCO verde</button>
+  <span class="sep"></span>
+  <button id="replay">Repetir boot</button>
+  <span class="hint">Monitor alvo: 2560×1600 (eDP-1) · 2400×1350 (HDMI)</span>
+</div>
+
+<div class="stage">
+  <div class="screen" id="screen">
+    <canvas id="wall" style="display:none"></canvas>
+    <iframe id="wallframe" src="../wallpaper/nucleus.html?v=full" style="position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none"></iframe>
+
+    <div class="panel">
+      <div class="ws"><span class="act">1</span><span>2</span><span>3</span><span>4</span></div>
+      <div class="glowtext" id="pclock">--:--</div>
+      <div class="tray">
+        <span class="rad">☢ 0.03 mSv</span><span>NET ▲▼</span><span>VOL ▮▮▮▯</span><span>PWR 87%</span>
+      </div>
+    </div>
+
+    <!-- Painel de pulso (inspirado no Pip-Boy, com mascote original) -->
+    <div id="widget" class="pip">
+      <div class="tabs">
+        <span data-t="stat" class="act">STAT</span><span data-t="sis">SIS</span><span data-t="radio">RÁDIO</span><span data-t="mapa">MAPA</span>
+      </div>
+      <div class="pages">
+        <section data-p="stat" class="on">
+          <div class="stat">
+            <div class="mascot">
+              <svg viewBox="0 0 100 165">
+                <g class="fig">
+                  <line x1="50" y1="14" x2="50" y2="5"/><circle class="ant" cx="50" cy="5" r="3.5"/>
+                  <circle cx="50" cy="30" r="16"/>
+                  <rect class="visor" x="38" y="24" width="24" height="10" rx="4"/>
+                  <rect x="36" y="48" width="28" height="44" rx="6"/>
+                  <circle cx="50" cy="66" r="2"/><ellipse cx="50" cy="66" rx="9" ry="3.5"/><ellipse cx="50" cy="66" rx="9" ry="3.5" transform="rotate(60 50 66)"/><ellipse cx="50" cy="66" rx="9" ry="3.5" transform="rotate(120 50 66)"/>
+                  <line class="armL" x1="38" y1="52" x2="26" y2="88"/>
+                  <line class="armR" x1="62" y1="52" x2="74" y2="88"/>
+                  <line class="legL" x1="44" y1="92" x2="40" y2="140"/>
+                  <line class="legR" x1="56" y1="92" x2="60" y2="140"/>
+                </g>
+                <line class="floor" x1="0" y1="152" x2="100" y2="152"/>
+              </svg>
+              <div class="mlbl">OPERADOR · NV 12</div>
+            </div>
+            <div>
+              <div class="meter"><div class="lbl"><span>CPU</span><span id="cpuV"></span></div><div class="bar" id="cpuB"></div></div>
+              <div class="meter"><div class="lbl"><span>MEMÓRIA</span><span id="ramV"></span></div><div class="bar" id="ramB"></div></div>
+              <div class="meter"><div class="lbl"><span>TEMP.</span><span id="tmpV"></span></div><div class="bar" id="tmpB"></div></div>
+              <div class="meter"><div class="lbl"><span>DISCO /</span><span>61%</span></div><div class="bar" id="dskB"></div></div>
+              <div class="status">CONTENÇÃO: <b>ESTÁVEL</b></div>
+            </div>
+          </div>
+        </section>
+        <section data-p="sis">
+          <ul class="sis">
+            <li style="--i:0">KERNEL ....... <b>7.2.15</b></li>
+            <li style="--i:1">SESSÃO ....... <b>COSMIC / WAYLAND</b></li>
+            <li style="--i:2">TEMPO ATIVO .. <b id="upt">00:00:00</b></li>
+            <li style="--i:3">REDE ......... <b>ONLINE ▲▼</b></li>
+            <li style="--i:4">GPU .......... <b>CUDA ATIVO</b></li>
+            <li style="--i:5">MONITORES .... <b>2 DETECTADOS</b></li>
+            <li style="--i:6">DATA ......... <b id="wdate"></b></li>
+          </ul>
+        </section>
+        <section data-p="radio">
+          <canvas id="radio"></canvas>
+          <ul class="stations">
+            <li class="sel">♪ RÁDIO NÚCLEO 101.3</li>
+            <li>  SINAL DE EMERGÊNCIA</li>
+            <li>  JAZZ ATÔMICO 88.7</li>
+          </ul>
+        </section>
+        <section data-p="mapa">
+          <canvas id="radar"></canvas>
+        </section>
+      </div>
+      <div class="foot"><span>HP ▮▮▮▮▮▮▮▯ 87</span><span class="clock" id="wclock">--:--:--</span><span>☢ 0.03</span></div>
+    </div>
+
+    <div class="win focus" id="term">
+      <div class="title"><span>TERMLINK — operador@pop-os: ~</span><span class="btns"><span>_</span><span>□</span><span>×</span></span></div>
+      <div class="body" id="tbody"></div>
+    </div>
+
+    <div class="win" id="app">
+      <div class="title"><span>CONFIGURAÇÕES · APARÊNCIA</span><span class="btns"><span>_</span><span>□</span><span>×</span></span></div>
+      <div class="body">
+        <div class="row"><span>MODO ESCURO</span><div class="toggle on"></div></div>
+        <div class="row"><span>BRILHO CHERENKOV</span><div class="toggle on"></div></div>
+        <div class="row"><span>SONS DO TERMINAL</span><div class="toggle"></div></div>
+        <div class="row"><div class="input f">BUSCAR ARQUIVO_</div></div>
+        <div class="list">
+          <div>▸ Documentos</div>
+          <div class="sel">▸ Projetos</div>
+          <div>▸ atomterm</div>
+        </div>
+        <div class="row" style="justify-content:flex-end"><span class="btn">CANCELAR</span><span class="btn primary">APLICAR</span></div>
+      </div>
+    </div>
+
+    <div class="dock">
+      <div class="ic act" title="Terminal"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16"/><path d="M7 9l3 3-3 3M12 15h5"/></svg></div>
+      <div class="ic" title="Arquivos"><svg viewBox="0 0 24 24"><path d="M3 6h7l2 2h9v11H3z"/></svg></div>
+      <div class="ic" title="Navegador"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg></div>
+      <div class="ic" title="Editor"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg></div>
+      <div class="ic act" title="Configurações"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></div>
+      <div class="ic" title="Reator"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><ellipse cx="12" cy="12" rx="10" ry="4"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="10" ry="4" transform="rotate(120 12 12)"/></svg></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+const body = document.body;
+const css = n => getComputedStyle(body).getPropertyValue(n).trim();
+
+/* ---------- troca de variante / CRT ---------- */
+document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+  body.dataset.variant = b.dataset.v;
+  document.getElementById('wallframe').contentWindow.postMessage({ variant: b.dataset.v }, '*');
+  document.querySelectorAll('[data-v]').forEach(x => x.classList.toggle('on', x === b));
+  initWall();
+});
+document.querySelectorAll('.toggle').forEach(t => t.onclick = () => t.classList.toggle('on'));
+
+/* ---------- wallpaper animado (canvas) ---------- */
+const cv = document.getElementById('wall'), ctx = cv.getContext('2d');
+let W, H, parts = [], rays = [];
+function resize() {
+  const r = cv.getBoundingClientRect();
+  W = cv.width = r.width * devicePixelRatio; H = cv.height = r.height * devicePixelRatio;
+}
+function initWall() {
+  resize();
+  parts = Array.from({length: 140}, () => ({
+    x: Math.random() * W, y: Math.random() * H,
+    v: .2 + Math.random() * 1.1, s: Math.random() * 2 + .4, a: Math.random()
+  }));
+  rays = Array.from({length: 22}, (_, i) => ({ ang: -Math.PI/2 + (i - 11) * 0.07 + (Math.random()-.5)*.03, len: .5 + Math.random()*.5, ph: Math.random()*6 }));
+}
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n>>16&255},${n>>8&255},${n&255},${a})`;
+}
+function draw(t) {
+  const v = body.dataset.variant;
+  const bg = css('--bg'), fg = css('--fg'), ac = css('--accent'), a2 = css('--accent-2'), faint = css('--fg-faint');
+  const full = v === 'full';
+  const cher = v !== 'robco' ? (v.startsWith('cherenkov') ? a2 : ac) : null;
+  const white = full;
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+  // grade de fundo
+  ctx.strokeStyle = hexA(faint, .35); ctx.lineWidth = 1;
+  const g = W / 40;
+  for (let x = 0; x < W; x += g) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += g) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  const cx = W * .5, cy = H * .78;
+  const core = cher || fg;
+
+  // brilho do núcleo (Cherenkov = azul intenso; robco = verde suave)
+  const pulse = 1 + Math.sin(t / 900) * .06;
+  let grd = ctx.createRadialGradient(cx, cy, 0, cx, cy, H * .55 * pulse);
+  grd.addColorStop(0, white ? 'rgba(255,255,255,.75)' : hexA(cher ? a2 : fg, cher ? .55 : .22));
+  if (white) grd.addColorStop(.08, hexA(a2, .5));
+  grd.addColorStop(.25, hexA(white ? ac : core, cher ? .28 : .1));
+  grd.addColorStop(1, hexA(core, 0));
+  ctx.fillStyle = grd; ctx.fillRect(0, 0, W, H);
+
+  // cone de luz Cherenkov (raios saindo do núcleo)
+  if (cher) {
+    ctx.globalCompositeOperation = 'lighter';
+    rays.forEach(r => {
+      const L = H * .75 * r.len * (0.85 + .15 * Math.sin(t/700 + r.ph));
+      const x2 = cx + Math.cos(r.ang) * L, y2 = cy + Math.sin(r.ang) * L;
+      const lg = ctx.createLinearGradient(cx, cy, x2, y2);
+      lg.addColorStop(0, white ? 'rgba(255,255,255,.5)' : hexA(a2, .35));
+      if (white) lg.addColorStop(.35, hexA(ac, .25));
+      lg.addColorStop(1, hexA(white ? ac : core, 0));
+      ctx.strokeStyle = lg; ctx.lineWidth = W * .004; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(x2, y2); ctx.stroke();
+    });
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  // barras de combustível (vista de cima do reator)
+  const rodW = W * .012, gap = W * .022;
+  for (let i = -6; i <= 6; i++) {
+    const x = cx + i * gap - rodW / 2, h = H * (.12 - Math.abs(i) * .006);
+    ctx.fillStyle = white ? `rgba(255,255,255,${.8 - Math.abs(i) * .07})` : hexA(cher ? a2 : fg, cher ? .55 : .35);
+    ctx.fillRect(x, cy - h / 2, rodW, h);
+  }
+
+  // anéis do átomo + marca fictícia
+  ctx.save(); ctx.translate(cx, H * .36); ctx.strokeStyle = hexA(fg, .22); ctx.lineWidth = W * .0015;
+  for (let k = 0; k < 3; k++) { ctx.save(); ctx.rotate(k * Math.PI / 3 + t / 8000); ctx.beginPath(); ctx.ellipse(0, 0, W * .09, W * .032, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+  ctx.fillStyle = hexA(fg, .3); ctx.beginPath(); ctx.arc(0, 0, W * .007, 0, Math.PI * 2); ctx.fill();
+  ctx.font = `${W * .022}px VT323, monospace`; ctx.textAlign = 'center';
+  ctx.fillStyle = hexA(fg, .28); ctx.fillText('NUCLEUS INDUSTRIES', 0, W * .075);
+  ctx.font = `${W * .011}px VT323, monospace`; ctx.fillStyle = hexA(fg, .2);
+  ctx.fillText('ENERGIA ATÔMICA PARA UM AMANHÃ BRILHANTE', 0, W * .093);
+  ctx.restore();
+
+  // partículas subindo (bolhas na piscina do reator)
+  parts.forEach((p, i) => {
+    p.y -= p.v * devicePixelRatio; p.x += Math.sin((t / 1000) + p.a * 10) * .3;
+    if (p.y < 0) { p.y = H; p.x = Math.random() * W; }
+    const near = 1 - Math.min(1, Math.hypot(p.x - cx, p.y - cy) / (H * .7));
+    const pc = full ? [fg, a2, '#ffffff', ac][i % 4] : (cher ? a2 : fg);
+    ctx.fillStyle = hexA(pc, .15 + near * .6);
+    ctx.fillRect(p.x, p.y, p.s * devicePixelRatio, p.s * devicePixelRatio);
+  });
+
+  requestAnimationFrame(draw);
+}
+window.addEventListener('resize', initWall);
+initWall(); requestAnimationFrame(draw);
+
+/* ---------- relógios + medidores ---------- */
+const bar = (p, n = 22) => '█'.repeat(Math.round(p / 100 * n)) + '░'.repeat(n - Math.round(p / 100 * n));
+let cpu = 23, ram = 41, tmp = 52;
+function tick() {
+  const d = new Date();
+  const hm = d.toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'});
+  document.getElementById('pclock').textContent = d.toLocaleDateString('pt-BR', {weekday: 'short', day: '2-digit', month: 'short'}).toUpperCase() + '  ' + hm;
+  document.getElementById('wclock').textContent = d.toLocaleTimeString('pt-BR');
+  document.getElementById('wdate').textContent = d.toLocaleDateString('pt-BR', {weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'}).toUpperCase();
+  cpu = Math.max(3, Math.min(97, cpu + (Math.random() - .5) * 14));
+  ram = Math.max(30, Math.min(70, ram + (Math.random() - .5) * 3));
+  tmp = Math.max(40, Math.min(78, tmp + (Math.random() - .5) * 4));
+  [['cpu', cpu, '%'], ['ram', ram, '%'], ['tmp', tmp, '°C']].forEach(([k, v, u]) => {
+    document.getElementById(k + 'V').textContent = Math.round(v) + u;
+    document.getElementById(k + 'B').textContent = bar(k === 'tmp' ? (v - 20) / 80 * 100 : v);
+  });
+  document.getElementById('dskB').textContent = bar(61);
+}
+setInterval(tick, 1000); tick();
+
+/* ---------- terminal com boot digitado ---------- */
+const lines = [
+  ['t-hl', 'NUCLEUS INDUSTRIES (TM) TERMLINK PROTOCOL'],
+  ['t-dim', 'ATOMLINK OS v7.1  ·  (C) 2026 NUCLEUS INDUSTRIES'],
+  ['', ''],
+  ['', '> INICIALIZANDO NÚCLEO............. [ OK ]'],
+  ['', '> MONTANDO BLINDAGEM DE CHUMBO..... [ OK ]'],
+  ['t-ac', '> BRILHO CHERENKOV DETECTADO....... [ NOMINAL ]'],
+  ['', '> RADIAÇÃO AMBIENTE: 0.03 mSv ..... [ SEGURO ]'],
+  ['t-warn', '> AVISO: 3 ATUALIZAÇÕES PENDENTES'],
+  ['', ''],
+  ['t-dim', 'BEM-VINDO, OPERADOR. DIGITE "AJUDA" PARA COMANDOS.'],
+  ['', ''],
+  ['prompt', 'atomterm switch cherenkov'],
+  ['t-ac', '[ATOMTERM] VARIANTE APLICADA: CHERENKOV'],
+  ['', ''],
+  ['prompt', ''],
+];
+let bootTimer;
+function boot() {
+  clearTimeout(bootTimer);
+  const tb = document.getElementById('tbody'); tb.innerHTML = '';
+  let li = 0, ci = 0, el;
+  const step = () => {
+    if (li >= lines.length) { tb.insertAdjacentHTML('beforeend', '<span class="cursor"></span>'); return; }
+    const [cls, txt] = lines[li];
+    if (ci === 0) {
+      el = document.createElement('div');
+      if (cls === 'prompt') { el.innerHTML = '<span class="t-ac">operador@pop-os</span><span class="t-dim">:</span><span class="t-hl">~</span><span class="t-dim">$</span> '; }
+      else el.className = cls;
+      el.appendChild(document.createTextNode('')); tb.appendChild(el);
+    }
+    if (ci < txt.length) { el.lastChild.textContent += txt[ci++]; bootTimer = setTimeout(step, cls === 'prompt' ? 55 : 12); }
+    else { li++; ci = 0; bootTimer = setTimeout(step, txt ? 140 : 60); }
+  };
+  step();
+}
+document.getElementById('replay').onclick = boot;
+
+/* ---------- painel de pulso: abas, rádio, radar ---------- */
+const tabs = [...document.querySelectorAll('.pip .tabs span')];
+let tabIdx = 0, pauseUntil = 0;
+function showTab(i) {
+  tabIdx = i;
+  tabs.forEach((t, k) => t.classList.toggle('act', k === i));
+  document.querySelectorAll('.pip section').forEach(s => {
+    s.classList.remove('on'); void s.offsetWidth;            // reinicia a animação
+    s.classList.toggle('on', s.dataset.p === tabs[i].dataset.t);
+  });
+}
+tabs.forEach((t, i) => t.onclick = () => { showTab(i); pauseUntil = Date.now() + 20000; });
+setInterval(() => { if (Date.now() > pauseUntil) showTab((tabIdx + 1) % tabs.length); }, 6000);
+
+const t0 = Date.now();
+setInterval(() => {
+  const s = Math.floor((Date.now() - t0) / 1000) + 3 * 3600 + 42 * 60;
+  document.getElementById('upt').textContent = [s / 3600, s / 60 % 60, s % 60].map(n => String(Math.floor(n)).padStart(2, '0')).join(':');
+}, 1000);
+
+function fit(c) { const r = c.getBoundingClientRect(); c.width = r.width * devicePixelRatio; c.height = r.height * devicePixelRatio; return [c.width, c.height]; }
+const rc = document.getElementById('radio'), rx = rc.getContext('2d');
+const mc = document.getElementById('radar'), mx = mc.getContext('2d');
+const blips = Array.from({length: 7}, () => ({ a: Math.random() * Math.PI * 2, r: .25 + Math.random() * .7, hit: 0 }));
+function pipLoop(t) {
+  const fg = css('--fg'), ac = css('--accent'), hi = css('--hi') || fg, faint = css('--fg-faint');
+  const cur = tabs[tabIdx].dataset.t;
+  if (cur === 'radio') {
+    const [w, h] = fit(rc);
+    rx.clearRect(0, 0, w, h);
+    rx.strokeStyle = hexA(faint, .9); rx.lineWidth = 1;
+    for (let x = 0; x < w; x += w / 12) { rx.beginPath(); rx.moveTo(x, 0); rx.lineTo(x, h); rx.stroke(); }
+    rx.beginPath(); rx.moveTo(0, h / 2); rx.lineTo(w, h / 2); rx.stroke();
+    rx.strokeStyle = ac; rx.lineWidth = 2 * devicePixelRatio; rx.shadowColor = ac; rx.shadowBlur = 8;
+    rx.beginPath();
+    for (let x = 0; x <= w; x += 2) {
+      const k = x / w, tt = t / 1000;
+      const amp = (.25 + .2 * Math.sin(tt * 1.7)) * h * Math.sin(k * Math.PI);
+      const y = h / 2 + amp * (Math.sin(k * 22 + tt * 6) * .6 + Math.sin(k * 57 - tt * 9) * .3 + Math.sin(k * 7 + tt * 2) * .4);
+      x ? rx.lineTo(x, y) : rx.moveTo(x, y);
+    }
+    rx.stroke(); rx.shadowBlur = 0;
+  }
+  if (cur === 'mapa') {
+    const [w, h] = fit(mc), cx = w / 2, cy = h / 2, R = Math.min(w, h) * .46;
+    mx.clearRect(0, 0, w, h);
+    mx.strokeStyle = hexA(fg, .25); mx.lineWidth = 1;
+    for (let k = 1; k <= 4; k++) { mx.beginPath(); mx.arc(cx, cy, R * k / 4, 0, Math.PI * 2); mx.stroke(); }
+    mx.beginPath(); mx.moveTo(cx - R, cy); mx.lineTo(cx + R, cy); mx.moveTo(cx, cy - R); mx.lineTo(cx, cy + R); mx.stroke();
+    const sw = (t / 1600) % (Math.PI * 2);
+    for (let k = 0; k < 40; k++) {                     // rastro da varredura
+      const a = sw - k * .02;
+      mx.strokeStyle = hexA(ac, .5 * (1 - k / 40)); mx.lineWidth = 2;
+      mx.beginPath(); mx.moveTo(cx, cy); mx.lineTo(cx + Math.cos(a) * R, cy + Math.sin(a) * R); mx.stroke();
+    }
+    blips.forEach(b => {
+      const d = ((sw - b.a) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      if (d < .05) b.hit = 1; b.hit *= .985;
+      mx.fillStyle = hexA(hi, .15 + b.hit * .85);
+      mx.beginPath(); mx.arc(cx + Math.cos(b.a) * R * b.r, cy + Math.sin(b.a) * R * b.r, 3 * devicePixelRatio, 0, Math.PI * 2); mx.fill();
+    });
+    mx.fillStyle = hi; mx.beginPath(); mx.arc(cx, cy, 4 * devicePixelRatio, 0, Math.PI * 2); mx.fill();
+    mx.font = `${11 * devicePixelRatio}px 'Share Tech Mono', monospace`; mx.fillStyle = hexA(fg, .8);
+    mx.fillText('VOCÊ ESTÁ AQUI', cx + 8 * devicePixelRatio, cy - 8 * devicePixelRatio);
+    mx.fillText('N', cx - 4 * devicePixelRatio, cy - R - 4 * devicePixelRatio);
+  }
+  requestAnimationFrame(pipLoop);
+}
+requestAnimationFrame(pipLoop);
+boot();
+</script>
+</body>
+</html>

@@ -1,0 +1,1014 @@
+#!/usr/bin/env python3
+"""ATOMTERM VSCODE — extensão de tema de cores do VS Code gerada por código.
+
+Três temas escuros com as mesmas paletas do terminal (share/term-schemes.ron):
+"ATOMTERM Completa", "ATOMTERM Cherenkov" e "ATOMTERM RobCo". Só biblioteca padrão.
+
+  atomterm-vscode build <pasta>                      gera <pasta>/atomterm-theme.vsix e a extensão
+                                                     desempacotada em <pasta>/atomterm-theme/
+  atomterm-vscode theme-name <full|cherenkov|robco>  imprime o rótulo do tema
+  atomterm-vscode set <variante> <settings.json> <backup>
+        grava workbench.colorTheme (atômico, preserva as outras chaves). Guarda o valor anterior
+        em <backup> (ou AUSENTE) só se <backup> ainda não existir. Se o settings.json não for JSON
+        puro (comentários, vírgula sobrando), não altera nada e sai com código 3.
+  atomterm-vscode unset <settings.json> <backup>
+        se o tema atual ainda for um ATOMTERM, restaura o valor do backup (ou remove a chave se
+        AUSENTE); se o usuário trocou de tema, não mexe. Apaga o <backup> ao terminar.
+  atomterm-vscode preview <variante> <arquivo.html>  prévia visual (imitação do VS Code)
+"""
+import html
+import json
+import os
+import re
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RON = ROOT / "share" / "term-schemes.ron"
+
+PUBLISHER = "atomterm"
+NAME = "atomterm-theme"
+VERSION = "1.0.0"
+EXT_ID = f"{PUBLISHER}.{NAME}"
+KEY = "workbench.colorTheme"
+ABSENT = "AUSENTE"
+LABELS = {"full": "ATOMTERM Completa", "cherenkov": "ATOMTERM Cherenkov", "robco": "ATOMTERM RobCo"}
+FILES = {"full": "atomterm-completa", "cherenkov": "atomterm-cherenkov", "robco": "atomterm-robco"}
+ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
+HEX = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
+
+# ------------------------------------------------------------------ paletas
+# Papéis de cor de cada variante. As cores ANSI do terminal vêm do term-schemes.ron.
+PALETTES = {
+    "full": dict(   # fundo de reator, interface azul Cherenkov, texto verde-fósforo, avisos âmbar
+        bg="#020A10", side="#03111A", deep="#01060A", line="#071A26", widget="#061722",
+        input="#04131D", border="#0F3550",
+        fg="#B6F5C8", dim="#7FB592", mute="#3F7A5A", bright="#E6F8FF",
+        accent="#2E9BFF", accent_hi="#6FB8FF", accent_dim="#1D5F9E", hl="#3DFF7A", find="#FFB000",
+        warn="#FFB000", err="#FF5A5A", info="#6FD3FF", ok="#3DFF7A",
+        add="#3DFF7A", mod="#6FB8FF", dele="#FF5A5A", untracked="#8DFFB0",
+        comment="#5E8C72", kw="#4FAEFF", storage="#6FB8FF", string="#FFC24D", number="#D0B0FF",
+        const="#B48CFF", func="#3DFF7A", type="#6FD3FF", var="#B6F5C8", param="#CFEFFF",
+        prop="#8DFFB0", tag="#2E9BFF", attr="#8DFFB0", op="#6FB8FF", punct="#7FA894",
+        regex="#FF8A8A", escape="#FFD060", deco="#FFB000", self="#6FD3FF",
+        md_head="#3DFF7A", md_link="#6FD3FF", md_code="#FFC24D", json_key="#3DFF7A",
+    ),
+    "cherenkov": dict(   # só azuis; erro em vermelho-rosado (o mesmo do terminal)
+        bg="#020814", side="#041024", deep="#01050D", line="#071630", widget="#061330",
+        input="#050F24", border="#123A66",
+        fg="#CCEEFF", dim="#7FB6D9", mute="#3A6A99", bright="#F2FBFF",
+        accent="#2E9BFF", accent_hi="#6FB8FF", accent_dim="#1D5F9E", hl="#7FD4FF", find="#BFF4FF",
+        warn="#BFF4FF", err="#FF5A7A", info="#6FB8FF", ok="#5FE0FF",
+        add="#5FE0FF", mod="#7FA8FF", dele="#FF5A7A", untracked="#9FECFF",
+        comment="#5683AD", kw="#4FAEFF", storage="#6FB8FF", string="#9FECFF", number="#AFC8FF",
+        const="#7FA8FF", func="#E6F8FF", type="#6FD3FF", var="#CCEEFF", param="#BFE3FF",
+        prop="#8FDCFF", tag="#4FAEFF", attr="#9FECFF", op="#6FB8FF", punct="#6E93B5",
+        regex="#FF8AA0", escape="#BFF4FF", deco="#7FA8FF", self="#7FD4FF",
+        md_head="#E6F8FF", md_link="#6FD3FF", md_code="#9FECFF", json_key="#7FD4FF",
+    ),
+    "robco": dict(   # só verdes; erro em âmbar (o "vermelho" do terminal RobCo)
+        bg="#020A04", side="#03120A", deep="#010603", line="#06190C", widget="#05170B",
+        input="#04120A", border="#16502A",
+        fg="#B6FFC8", dim="#6FBF84", mute="#2F7A45", bright="#E6FFEC",
+        accent="#33CC66", accent_hi="#55E07F", accent_dim="#1A7A3A", hl="#3DFF7A", find="#C8FF9C",
+        warn="#C8FF9C", err="#FFB000", info="#5AFF9C", ok="#33FF66",
+        add="#33FF66", mod="#C8FF9C", dele="#FFB000", untracked="#9CFFC0",
+        comment="#4F9062", kw="#3DFF7A", storage="#55E07F", string="#C8FF9C", number="#99FFBB",
+        const="#9CFF5A", func="#E6FFEC", type="#5AFF9C", var="#B6FFC8", param="#9CFFC0",
+        prop="#7DFF9E", tag="#33CC66", attr="#9CFFC0", op="#55E07F", punct="#5E9C6E",
+        regex="#9CFF5A", escape="#E6FFEC", deco="#9CFF5A", self="#5AFF9C",
+        md_head="#3DFF7A", md_link="#5AFF9C", md_code="#C8FF9C", json_key="#7DFF9E",
+    ),
+}
+
+# Cópia manual do term-schemes.ron, usada só se o arquivo não puder ser lido/parseado.
+FALLBACK_TERM = {
+    "full": dict(fg="#3DFF7A", bg="#020A10", cursor="#E6F8FF",
+                 normal=["#0A1A20", "#FF5A5A", "#3DFF7A", "#FFB000", "#2E9BFF", "#B48CFF", "#6FD3FF", "#CFEFFF"],
+                 bright=["#33505A", "#FF8A8A", "#8DFFB0", "#FFD060", "#6FB8FF", "#D0B0FF", "#BFF4FF", "#FFFFFF"]),
+    "cherenkov": dict(fg="#8FDCFF", bg="#020814", cursor="#BFF4FF",
+                      normal=["#081628", "#FF5A7A", "#5FE0FF", "#BFF4FF", "#2E9BFF", "#7FA8FF", "#6FD3FF", "#CFEFFF"],
+                      bright=["#2A4A6E", "#FF8AA0", "#9FECFF", "#E6F8FF", "#6FB8FF", "#AFC8FF", "#BFF4FF", "#FFFFFF"]),
+    "robco": dict(fg="#33FF66", bg="#020A04", cursor="#B6FFC8",
+                  normal=["#062010", "#FFB000", "#33FF66", "#9CFF5A", "#22CC55", "#66FF99", "#5AFF9C", "#B6FFC8"],
+                  bright=["#1E5A30", "#FFD060", "#7DFF9E", "#C8FF9C", "#55E07F", "#99FFBB", "#9CFFC0", "#E6FFEC"]),
+}
+
+
+def term_palettes():
+    """Lê as cores ANSI do RON com expressões regulares simples (o formato é fixo)."""
+    try:
+        text = RON.read_text(encoding="utf-8")
+        out = {}
+        by_label = {v: k for k, v in LABELS.items()}
+        for block in re.split(r"\(\d+\):\s*\(", text)[1:]:
+            name = re.search(r'name:\s*"([^"]+)"', block).group(1)
+            if name not in by_label:
+                continue
+            get = lambda k, b=block: re.search(rf'\b{k}:\s*"(#[0-9A-Fa-f]{{6}})"', b).group(1)
+            sect = lambda s, b=block: dict(re.findall(r'(\w+):\s*"(#[0-9A-Fa-f]{6})"',
+                                                      re.search(rf"\b{s}:\s*\(([^)]*)\)", b).group(1)))
+            normal, bright = sect("normal"), sect("bright")
+            out[by_label[name]] = dict(fg=get("foreground"), bg=get("background"), cursor=get("cursor"),
+                                       normal=[normal[c] for c in ANSI], bright=[bright[c] for c in ANSI])
+        if set(out) == set(LABELS):
+            return out
+    except (OSError, AttributeError, KeyError):
+        pass
+    return FALLBACK_TERM
+
+
+# ------------------------------------------------------------------ cores da interface
+def workbench(p, t):
+    a = p["accent"]
+    c = {
+        # base
+        "focusBorder": a, "foreground": p["fg"], "disabledForeground": p["mute"],
+        "descriptionForeground": p["dim"], "errorForeground": p["err"], "icon.foreground": p["dim"],
+        "selection.background": a + "55", "widget.shadow": "#00000066", "widget.border": p["border"],
+        "scrollbar.shadow": "#00000055", "sash.hoverBorder": a, "contrastActiveBorder": "#00000000",
+        "textLink.foreground": p["md_link"], "textLink.activeForeground": p["hl"],
+        "textPreformat.foreground": p["md_code"], "textPreformat.background": p["side"],
+        "textBlockQuote.background": p["side"], "textBlockQuote.border": p["accent_dim"],
+        "textCodeBlock.background": p["side"], "textSeparator.foreground": p["border"],
+        "window.activeBorder": a, "window.inactiveBorder": p["border"],
+        # barra de título e menus
+        "titleBar.activeBackground": p["deep"], "titleBar.activeForeground": p["fg"],
+        "titleBar.inactiveBackground": p["deep"], "titleBar.inactiveForeground": p["mute"],
+        "titleBar.border": p["border"],
+        "menubar.selectionBackground": a + "33", "menubar.selectionForeground": p["bright"],
+        "menu.background": p["widget"], "menu.foreground": p["fg"], "menu.border": p["border"],
+        "menu.selectionBackground": a + "40", "menu.selectionForeground": p["bright"],
+        "menu.separatorBackground": p["border"],
+        "commandCenter.background": p["side"], "commandCenter.foreground": p["dim"],
+        "commandCenter.border": p["border"], "commandCenter.activeBackground": a + "26",
+        # barra de atividades
+        "activityBar.background": p["deep"], "activityBar.foreground": p["accent_hi"],
+        "activityBar.inactiveForeground": p["mute"], "activityBar.border": p["border"],
+        "activityBar.activeBorder": p["hl"], "activityBar.activeBackground": a + "1A",
+        "activityBar.activeFocusBorder": p["hl"],
+        "activityBarBadge.background": p["hl"], "activityBarBadge.foreground": p["deep"],
+        # barra lateral
+        "sideBar.background": p["side"], "sideBar.foreground": p["fg"], "sideBar.border": p["border"],
+        "sideBarTitle.foreground": a, "sideBarSectionHeader.background": p["deep"],
+        "sideBarSectionHeader.foreground": a, "sideBarSectionHeader.border": p["border"],
+        # listas e árvores
+        "list.activeSelectionBackground": a + "40", "list.activeSelectionForeground": p["bright"],
+        "list.activeSelectionIconForeground": p["bright"],
+        "list.inactiveSelectionBackground": a + "26", "list.inactiveSelectionForeground": p["fg"],
+        "list.hoverBackground": a + "1A", "list.hoverForeground": p["bright"],
+        "list.focusBackground": a + "33", "list.focusForeground": p["bright"], "list.focusOutline": a,
+        "list.inactiveFocusOutline": p["accent_dim"],
+        "list.highlightForeground": p["hl"], "list.focusHighlightForeground": p["hl"],
+        "list.dropBackground": a + "33", "list.errorForeground": p["err"],
+        "list.warningForeground": p["warn"], "list.invalidItemForeground": p["err"],
+        "listFilterWidget.background": p["widget"], "listFilterWidget.outline": a,
+        "listFilterWidget.noMatchesOutline": p["err"],
+        "tree.indentGuidesStroke": p["border"], "tree.inactiveIndentGuidesStroke": p["border"] + "80",
+        # grupos e abas
+        "editorGroup.border": p["border"], "editorGroup.dropBackground": a + "22",
+        "editorGroupHeader.tabsBackground": p["deep"], "editorGroupHeader.tabsBorder": p["border"],
+        "editorGroupHeader.noTabsBackground": p["bg"],
+        "tab.activeBackground": p["bg"], "tab.activeForeground": p["hl"],
+        "tab.activeBorderTop": a, "tab.activeBorder": p["bg"],
+        "tab.inactiveBackground": p["deep"], "tab.inactiveForeground": p["dim"],
+        "tab.hoverBackground": p["side"], "tab.hoverForeground": p["fg"], "tab.border": p["border"],
+        "tab.unfocusedActiveBackground": p["bg"], "tab.unfocusedActiveForeground": p["dim"],
+        "tab.unfocusedActiveBorderTop": p["accent_dim"], "tab.unfocusedInactiveForeground": p["mute"],
+        "tab.activeModifiedBorder": p["warn"], "tab.inactiveModifiedBorder": p["warn"] + "80",
+        # editor
+        "editor.background": p["bg"], "editor.foreground": p["fg"],
+        "editorLineNumber.foreground": p["mute"], "editorLineNumber.activeForeground": p["hl"],
+        "editorCursor.foreground": p["hl"], "editorCursor.background": p["bg"],
+        "editor.lineHighlightBackground": p["line"], "editor.lineHighlightBorder": p["line"],
+        "editor.selectionBackground": a + "4D", "editor.inactiveSelectionBackground": a + "26",
+        "editor.selectionHighlightBackground": a + "26", "editor.selectionHighlightBorder": a + "55",
+        "editor.wordHighlightBackground": a + "22", "editor.wordHighlightStrongBackground": p["hl"] + "22",
+        "editor.findMatchBackground": p["find"] + "55", "editor.findMatchBorder": p["find"],
+        "editor.findMatchHighlightBackground": p["find"] + "26",
+        "editor.findRangeHighlightBackground": a + "14", "editor.hoverHighlightBackground": a + "26",
+        "editor.rangeHighlightBackground": a + "14", "editorLink.activeForeground": p["hl"],
+        "editorWhitespace.foreground": p["border"], "editorRuler.foreground": p["border"],
+        "editorIndentGuide.background1": p["border"] + "99",
+        "editorIndentGuide.activeBackground1": p["accent_dim"],
+        "editorCodeLens.foreground": p["mute"], "editorInlayHint.foreground": p["dim"],
+        "editorInlayHint.background": p["side"], "editorGhostText.foreground": p["mute"],
+        "editorBracketMatch.background": p["hl"] + "22", "editorBracketMatch.border": p["hl"],
+        "editorBracketHighlight.foreground1": p["hl"], "editorBracketHighlight.foreground2": p["accent_hi"],
+        "editorBracketHighlight.foreground3": p["info"],
+        "editorBracketHighlight.unexpectedBracket.foreground": p["err"],
+        "editorUnnecessaryCode.opacity": "#000000AA",
+        "editorStickyScroll.background": p["side"], "editorStickyScrollHover.background": p["line"],
+        "editorError.foreground": p["err"], "editorWarning.foreground": p["warn"],
+        "editorInfo.foreground": p["info"], "editorHint.foreground": p["hl"],
+        "editorLightBulb.foreground": p["warn"], "editorLightBulbAutoFix.foreground": p["hl"],
+        "editorGutter.background": p["bg"], "editorGutter.addedBackground": p["add"],
+        "editorGutter.modifiedBackground": p["mod"], "editorGutter.deletedBackground": p["dele"],
+        "editorOverviewRuler.border": p["border"], "editorOverviewRuler.errorForeground": p["err"],
+        "editorOverviewRuler.warningForeground": p["warn"], "editorOverviewRuler.infoForeground": p["info"],
+        "editorOverviewRuler.findMatchForeground": p["find"] + "AA",
+        "editorOverviewRuler.addedForeground": p["add"] + "AA",
+        "editorOverviewRuler.modifiedForeground": p["mod"] + "AA",
+        "editorOverviewRuler.deletedForeground": p["dele"] + "AA",
+        "editorOverviewRuler.selectionHighlightForeground": a + "AA",
+        # widgets do editor
+        "editorWidget.background": p["widget"], "editorWidget.foreground": p["fg"],
+        "editorWidget.border": p["border"], "editorWidget.resizeBorder": a,
+        "editorSuggestWidget.background": p["widget"], "editorSuggestWidget.border": p["border"],
+        "editorSuggestWidget.foreground": p["fg"], "editorSuggestWidget.highlightForeground": p["hl"],
+        "editorSuggestWidget.selectedBackground": a + "40",
+        "editorSuggestWidget.selectedForeground": p["bright"],
+        "editorHoverWidget.background": p["widget"], "editorHoverWidget.border": p["border"],
+        "editorHoverWidget.foreground": p["fg"], "editorHoverWidget.statusBarBackground": p["side"],
+        "editorMarkerNavigation.background": p["widget"],
+        "editorMarkerNavigationError.background": p["err"],
+        "editorMarkerNavigationWarning.background": p["warn"],
+        "editorMarkerNavigationInfo.background": p["info"],
+        # diff e merge
+        "diffEditor.insertedTextBackground": p["add"] + "26", "diffEditor.removedTextBackground": p["dele"] + "26",
+        "diffEditor.insertedLineBackground": p["add"] + "14", "diffEditor.removedLineBackground": p["dele"] + "14",
+        "diffEditor.diagonalFill": p["border"] + "80", "diffEditor.border": p["border"],
+        "merge.currentHeaderBackground": p["add"] + "55", "merge.currentContentBackground": p["add"] + "1A",
+        "merge.incomingHeaderBackground": a + "55", "merge.incomingContentBackground": a + "1A",
+        # peek view
+        "peekView.border": a, "peekViewEditor.background": p["side"],
+        "peekViewEditorGutter.background": p["side"],
+        "peekViewEditor.matchHighlightBackground": p["find"] + "40",
+        "peekViewResult.background": p["widget"], "peekViewResult.fileForeground": p["fg"],
+        "peekViewResult.lineForeground": p["dim"],
+        "peekViewResult.matchHighlightBackground": p["find"] + "40",
+        "peekViewResult.selectionBackground": a + "40", "peekViewResult.selectionForeground": p["bright"],
+        "peekViewTitle.background": p["deep"], "peekViewTitleLabel.foreground": p["bright"],
+        "peekViewTitleDescription.foreground": p["dim"],
+        # breadcrumb
+        "breadcrumb.background": p["bg"], "breadcrumb.foreground": p["dim"],
+        "breadcrumb.focusForeground": p["bright"], "breadcrumb.activeSelectionForeground": p["hl"],
+        "breadcrumbPicker.background": p["widget"],
+        # painel e terminal
+        "panel.background": p["bg"], "panel.border": p["border"],
+        "panelTitle.activeForeground": p["hl"], "panelTitle.activeBorder": a,
+        "panelTitle.inactiveForeground": p["dim"], "panelInput.border": p["border"],
+        "panelSectionHeader.background": p["deep"], "panelSectionHeader.foreground": a,
+        "terminal.background": p["bg"], "terminal.foreground": t["fg"], "terminal.border": p["border"],
+        "terminalCursor.foreground": t["cursor"], "terminalCursor.background": p["bg"],
+        "terminal.selectionBackground": a + "4D", "terminal.inactiveSelectionBackground": a + "26",
+        "terminal.findMatchBackground": p["find"] + "55",
+        "terminal.findMatchHighlightBackground": p["find"] + "26",
+        "terminalCommandDecoration.defaultBackground": p["mute"],
+        "terminalCommandDecoration.successBackground": p["ok"],
+        "terminalCommandDecoration.errorBackground": p["err"],
+        # barra de status: linha de terminal em vídeo inverso
+        "statusBar.background": a, "statusBar.foreground": p["deep"], "statusBar.border": a,
+        "statusBar.focusBorder": p["bright"],
+        "statusBar.debuggingBackground": p["warn"], "statusBar.debuggingForeground": p["deep"],
+        "statusBar.debuggingBorder": p["warn"],
+        "statusBar.noFolderBackground": p["accent_dim"], "statusBar.noFolderForeground": p["bright"],
+        "statusBarItem.hoverBackground": p["deep"] + "33", "statusBarItem.activeBackground": p["deep"] + "55",
+        "statusBarItem.remoteBackground": p["hl"], "statusBarItem.remoteForeground": p["deep"],
+        "statusBarItem.errorBackground": p["err"], "statusBarItem.errorForeground": p["deep"],
+        "statusBarItem.warningBackground": p["warn"], "statusBarItem.warningForeground": p["deep"],
+        "statusBarItem.prominentBackground": p["deep"] + "55",
+        "statusBarItem.prominentForeground": p["deep"],
+        # campos, menus suspensos, botões
+        "input.background": p["input"], "input.foreground": p["fg"], "input.border": p["border"],
+        "input.placeholderForeground": p["mute"],
+        "inputOption.activeBorder": a, "inputOption.activeBackground": a + "33",
+        "inputOption.activeForeground": p["bright"],
+        "inputValidation.errorBackground": p["widget"], "inputValidation.errorBorder": p["err"],
+        "inputValidation.warningBackground": p["widget"], "inputValidation.warningBorder": p["warn"],
+        "inputValidation.infoBackground": p["widget"], "inputValidation.infoBorder": p["info"],
+        "dropdown.background": p["input"], "dropdown.foreground": p["fg"],
+        "dropdown.border": p["border"], "dropdown.listBackground": p["widget"],
+        "button.background": a, "button.foreground": p["deep"], "button.hoverBackground": p["accent_hi"],
+        "button.secondaryBackground": p["border"], "button.secondaryForeground": p["fg"],
+        "button.secondaryHoverBackground": p["accent_dim"], "button.separator": p["deep"] + "66",
+        "checkbox.background": p["input"], "checkbox.border": p["border"], "checkbox.foreground": p["hl"],
+        "badge.background": a, "badge.foreground": p["deep"], "progressBar.background": p["hl"],
+        "keybindingLabel.background": p["side"], "keybindingLabel.foreground": p["fg"],
+        "keybindingLabel.border": p["border"], "keybindingLabel.bottomBorder": p["border"],
+        # barras de rolagem e minimapa
+        "scrollbarSlider.background": a + "33", "scrollbarSlider.hoverBackground": a + "55",
+        "scrollbarSlider.activeBackground": a + "80",
+        "minimap.background": p["bg"], "minimap.selectionHighlight": a + "80",
+        "minimap.findMatchHighlight": p["find"] + "AA", "minimap.errorHighlight": p["err"] + "AA",
+        "minimap.warningHighlight": p["warn"] + "AA",
+        "minimapSlider.background": a + "1A", "minimapSlider.hoverBackground": a + "26",
+        "minimapSlider.activeBackground": a + "33",
+        "minimapGutter.addedBackground": p["add"], "minimapGutter.modifiedBackground": p["mod"],
+        "minimapGutter.deletedBackground": p["dele"],
+        # git
+        "gitDecoration.addedResourceForeground": p["add"],
+        "gitDecoration.modifiedResourceForeground": p["mod"],
+        "gitDecoration.deletedResourceForeground": p["dele"],
+        "gitDecoration.renamedResourceForeground": p["info"],
+        "gitDecoration.untrackedResourceForeground": p["untracked"],
+        "gitDecoration.ignoredResourceForeground": p["mute"],
+        "gitDecoration.conflictingResourceForeground": p["warn"],
+        "gitDecoration.stageModifiedResourceForeground": p["mod"],
+        "gitDecoration.stageDeletedResourceForeground": p["dele"],
+        "gitDecoration.submoduleResourceForeground": p["info"],
+        # notificações, quick input, diversos
+        "notifications.background": p["widget"], "notifications.foreground": p["fg"],
+        "notifications.border": p["border"], "notificationLink.foreground": p["md_link"],
+        "notificationCenterHeader.background": p["deep"], "notificationCenterHeader.foreground": a,
+        "notificationToast.border": p["border"], "notificationsErrorIcon.foreground": p["err"],
+        "notificationsWarningIcon.foreground": p["warn"], "notificationsInfoIcon.foreground": p["info"],
+        "quickInput.background": p["widget"], "quickInput.foreground": p["fg"],
+        "quickInputTitle.background": p["deep"], "quickInputList.focusBackground": a + "40",
+        "quickInputList.focusForeground": p["bright"], "quickInputList.focusIconForeground": p["bright"],
+        "pickerGroup.border": p["border"], "pickerGroup.foreground": a,
+        "problemsErrorIcon.foreground": p["err"], "problemsWarningIcon.foreground": p["warn"],
+        "problemsInfoIcon.foreground": p["info"],
+        "settings.headerForeground": p["hl"], "settings.modifiedItemIndicator": p["warn"],
+        "settings.focusedRowBackground": a + "14",
+        "banner.background": p["accent_dim"], "banner.foreground": p["bright"], "banner.iconForeground": p["hl"],
+        "debugToolBar.background": p["widget"], "debugToolBar.border": p["border"],
+        "welcomePage.tileBackground": p["side"], "walkThrough.embeddedEditorBackground": p["side"],
+        "charts.foreground": p["fg"], "charts.lines": p["mute"], "charts.red": p["err"],
+        "charts.blue": a, "charts.yellow": p["warn"], "charts.orange": p["warn"],
+        "charts.green": p["hl"], "charts.purple": p["number"],
+        "symbolIcon.functionForeground": p["func"], "symbolIcon.methodForeground": p["func"],
+        "symbolIcon.classForeground": p["type"], "symbolIcon.variableForeground": p["var"],
+        "symbolIcon.constantForeground": p["const"], "symbolIcon.keywordForeground": p["kw"],
+        "symbolIcon.propertyForeground": p["prop"], "symbolIcon.stringForeground": p["string"],
+    }
+    for i, name in enumerate(ANSI):
+        cap = name.capitalize()
+        c[f"terminal.ansi{cap}"] = t["normal"][i]
+        c[f"terminal.ansiBright{cap}"] = t["bright"][i]
+    return c
+
+
+def rule(name, scope, fg=None, style=None):
+    s = {}
+    if fg:
+        s["foreground"] = fg
+    if style is not None:
+        s["fontStyle"] = style
+    return {"name": name, "scope": scope, "settings": s}
+
+
+def token_colors(p):
+    return [
+        rule("Comentários", ["comment", "punctuation.definition.comment", "string.comment"], p["comment"], "italic"),
+        rule("Docstrings", ["string.quoted.docstring", "comment.block.documentation"], p["comment"], "italic"),
+        rule("Strings", ["string", "string.quoted", "string.template", "string.unquoted"], p["string"]),
+        rule("Escapes e placeholders", ["constant.character.escape", "constant.other.placeholder",
+                                        "constant.character.format.placeholder", "punctuation.definition.template-expression",
+                                        "meta.format.brace", "storage.type.format"], p["escape"]),
+        rule("Interpolação", ["meta.embedded", "source.groovy.embedded", "meta.template.expression"], p["var"]),
+        rule("Regex", ["string.regexp", "constant.other.character-class.regexp"], p["regex"]),
+        rule("Números", ["constant.numeric", "keyword.other.unit"], p["number"]),
+        rule("Constantes da linguagem", ["constant.language", "support.constant", "constant.character",
+                                         "variable.other.constant", "variable.other.enummember",
+                                         "constant.other"], p["const"]),
+        rule("Palavras-chave", ["keyword", "keyword.control", "keyword.other", "keyword.operator.new",
+                                "keyword.operator.expression", "keyword.operator.logical.python",
+                                "keyword.operator.word"], p["kw"]),
+        rule("Armazenamento", ["storage", "storage.type", "storage.modifier", "keyword.declaration"], p["storage"]),
+        rule("Operadores", ["keyword.operator", "punctuation.separator.key-value", "punctuation.accessor"], p["op"]),
+        rule("Pontuação", ["punctuation", "meta.brace", "punctuation.definition.parameters",
+                           "punctuation.separator", "punctuation.terminator"], p["punct"]),
+        rule("Funções", ["entity.name.function", "support.function", "meta.function-call.generic",
+                         "variable.function", "meta.function-call entity.name.function"], p["func"]),
+        rule("Funções embutidas", ["support.function.builtin", "support.function.magic"], p["func"], "italic"),
+        rule("Tipos e classes", ["entity.name.type", "entity.name.class", "support.type", "support.class",
+                                 "entity.other.inherited-class", "entity.name.namespace",
+                                 "storage.type.class.python", "support.type.python"], p["type"]),
+        rule("Variáveis", ["variable", "variable.other", "variable.other.readwrite", "meta.definition.variable",
+                           "entity.name.variable"], p["var"]),
+        rule("Parâmetros", ["variable.parameter", "meta.parameter", "variable.parameter.function.language"],
+             p["param"], "italic"),
+        rule("self / this", ["variable.language", "variable.language.self", "variable.language.this"],
+             p["self"], "italic"),
+        rule("Propriedades", ["variable.other.property", "variable.other.object.property", "meta.property-name",
+                              "support.variable.property", "entity.name.variable.field"], p["prop"]),
+        rule("Decoradores", ["entity.name.function.decorator", "meta.decorator", "punctuation.definition.decorator",
+                             "storage.type.annotation", "meta.annotation"], p["deco"]),
+        rule("Tags HTML/XML", ["entity.name.tag", "meta.tag.sgml", "punctuation.definition.tag"], p["tag"]),
+        rule("Componentes", ["support.class.component", "entity.name.tag.component"], p["type"]),
+        rule("Atributos", ["entity.other.attribute-name", "entity.other.attribute-name.html"], p["attr"], "italic"),
+        rule("Seletores CSS", ["entity.other.attribute-name.class.css", "entity.other.attribute-name.id.css",
+                               "entity.name.tag.css"], p["func"]),
+        rule("Propriedades CSS", ["support.type.property-name.css", "support.type.vendored.property-name"], p["prop"]),
+        rule("Valores CSS", ["support.constant.property-value.css", "constant.other.color"], p["const"]),
+        rule("Chaves JSON", ["support.type.property-name.json", "support.type.property-name"], p["json_key"]),
+        rule("Chaves YAML/TOML", ["entity.name.tag.yaml", "support.type.property-name.toml",
+                                  "keyword.key.toml"], p["json_key"]),
+        rule("Markdown: títulos", ["markup.heading", "entity.name.section.markdown",
+                                   "punctuation.definition.heading.markdown"], p["md_head"], "bold"),
+        rule("Markdown: links", ["markup.underline.link", "string.other.link", "meta.link"], p["md_link"], "underline"),
+        rule("Markdown: código", ["markup.inline.raw", "markup.fenced_code.block", "markup.raw"], p["md_code"]),
+        rule("Markdown: citação", ["markup.quote"], p["comment"], "italic"),
+        rule("Markdown: listas", ["punctuation.definition.list.begin.markdown", "beginning.punctuation.definition.list"],
+             p["accent"]),
+        rule("Negrito", ["markup.bold"], p["bright"], "bold"),
+        rule("Itálico", ["markup.italic"], None, "italic"),
+        rule("Tachado", ["markup.strikethrough"], None, "strikethrough"),
+        rule("Diff inserido", ["markup.inserted", "meta.diff.header.to-file"], p["add"]),
+        rule("Diff removido", ["markup.deleted", "meta.diff.header.from-file"], p["dele"]),
+        rule("Diff alterado", ["markup.changed"], p["mod"]),
+        rule("Cabeçalho diff", ["meta.diff.range", "meta.diff.header"], p["accent"]),
+        rule("Inválido", ["invalid", "invalid.illegal"], p["err"]),
+        rule("Obsoleto", ["invalid.deprecated"], p["warn"], "strikethrough"),
+        rule("Shell: variáveis", ["variable.other.normal.shell", "punctuation.definition.variable.shell"], p["prop"]),
+    ]
+
+
+def semantic(p):
+    st = lambda fg, style=None: {"foreground": fg, **({"fontStyle": style} if style else {})}
+    return {
+        "comment": st(p["comment"], "italic"), "string": p["string"], "number": p["number"],
+        "regexp": p["regex"], "keyword": p["kw"], "operator": p["op"],
+        "function": p["func"], "method": p["func"], "macro": p["const"],
+        "function.defaultLibrary": st(p["func"], "italic"),
+        "class": p["type"], "type": p["type"], "interface": p["type"], "struct": p["type"],
+        "enum": p["type"], "typeParameter": p["type"], "namespace": p["type"],
+        "enumMember": p["const"], "variable": p["var"], "variable.readonly": p["const"],
+        "variable.defaultLibrary": p["const"], "parameter": st(p["param"], "italic"),
+        "property": p["prop"], "property.readonly": p["prop"], "decorator": p["deco"],
+        "selfParameter": st(p["self"], "italic"), "label": p["accent"],
+        "*.deprecated": {"strikethrough": True},
+    }
+
+
+def theme(variant):
+    p, t = PALETTES[variant], term_palettes()[variant]
+    return {
+        "$schema": "vscode://schemas/color-theme",
+        "name": LABELS[variant],
+        "type": "dark",
+        "semanticHighlighting": True,
+        "colors": workbench(p, t),
+        "tokenColors": token_colors(p),
+        "semanticTokenColors": semantic(p),
+    }
+
+
+# ------------------------------------------------------------------ empacotamento
+PACKAGE = {
+    "name": NAME,
+    "displayName": "ATOMTERM",
+    "description": "Temas retrô-nucleares da NUCLEUS INDUSTRIES: fósforo verde, brilho Cherenkov e âmbar.",
+    "version": VERSION,
+    "publisher": PUBLISHER,
+    "license": "MIT",
+    "engines": {"vscode": "^1.80.0"},
+    "categories": ["Themes"],
+    "keywords": ["theme", "dark", "retro", "terminal", "phosphor", "atomterm"],
+    "contributes": {
+        "themes": [{"label": LABELS[v], "uiTheme": "vs-dark", "path": f"./themes/{FILES[v]}.json"}
+                   for v in LABELS],
+    },
+}
+
+README = """# ATOMTERM
+
+Temas de cores retrô-nucleares da NUCLEUS INDUSTRIES, gerados pelo projeto ATOMTERM.
+
+- **ATOMTERM Completa** — texto verde-fósforo, interface azul Cherenkov, avisos em âmbar.
+- **ATOMTERM Cherenkov** — só azuis, com o brilho do reator.
+- **ATOMTERM RobCo** — só verde fósforo.
+
+Dica: `"editor.cursorStyle": "block"` completa o visual de terminal.
+"""
+
+CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension=".json" ContentType="application/json"/>
+  <Default Extension=".vsixmanifest" ContentType="text/xml"/>
+  <Default Extension=".md" ContentType="text/markdown"/>
+</Types>
+"""
+
+MANIFEST = f"""<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="{NAME}" Version="{VERSION}" Publisher="{PUBLISHER}"/>
+    <DisplayName>ATOMTERM</DisplayName>
+    <Description xml:space="preserve">{html.escape(PACKAGE["description"])}</Description>
+    <Tags>theme,color-theme,dark,retro,terminal,phosphor,atomterm</Tags>
+    <Categories>Themes</Categories>
+    <GalleryFlags>Public</GalleryFlags>
+    <Properties>
+      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.80.0"/>
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value=""/>
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value=""/>
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui,workspace"/>
+      <Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value=""/>
+      <Property Id="Microsoft.VisualStudio.Services.GitHub.Flavor" Value="none"/>
+    </Properties>
+  </Metadata>
+  <Installation>
+    <InstallationTarget Id="Microsoft.VisualStudio.Code"/>
+  </Installation>
+  <Dependencies/>
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+  </Assets>
+</PackageManifest>
+"""
+
+
+def dumps(obj):
+    return json.dumps(obj, indent=4, ensure_ascii=False) + "\n"
+
+
+def extension_files():
+    files = {"extension/package.json": dumps(PACKAGE), "extension/README.md": README}
+    for v in LABELS:
+        files[f"extension/themes/{FILES[v]}.json"] = dumps(theme(v))
+    return files
+
+
+def build(out):
+    out = Path(out)
+    files = extension_files()
+    unpacked = out / NAME
+    for rel, text in files.items():
+        dst = unpacked / rel.removeprefix("extension/")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(text, encoding="utf-8")
+    vsix = out / f"{NAME}.vsix"
+    tmp = vsix.with_name(vsix.name + ".tmp")
+    stamp = (2026, 1, 1, 0, 0, 0)                       # data fixa: o .vsix sai idêntico a cada build
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+        for rel, text in [("[Content_Types].xml", CONTENT_TYPES), ("extension.vsixmanifest", MANIFEST),
+                          *files.items()]:
+            info = zipfile.ZipInfo(rel, stamp)
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            z.writestr(info, text.encode("utf-8"))
+    os.replace(tmp, vsix)
+    print(vsix)
+
+
+# ------------------------------------------------------------------ settings.json
+MANUAL = """O settings.json do VS Code tem comentários ou vírgulas sobrando (JSONC) e não foi alterado.
+Para ativar manualmente: Ctrl+K Ctrl+T no VS Code e escolha "{label}",
+ou adicione ao settings.json:  "workbench.colorTheme": "{label}" """
+
+
+def load_settings(path):
+    """Devolve (dict, existia). Levanta ValueError se não for JSON puro."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}, False
+    if not text.strip():
+        return {}, True
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("settings.json não é um objeto")
+    return data, True
+
+
+def write_atomic(path, data):
+    real = os.path.realpath(path)                       # se for link simbólico, grava no destino
+    d = os.path.dirname(real) or "."
+    os.makedirs(d, exist_ok=True)
+    try:
+        mode = os.stat(real).st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(prefix=".atomterm-", suffix=".json", dir=d)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(dumps(data))
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, real)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def cmd_set(variant, settings, backup):
+    label = LABELS[variant]
+    try:
+        data, _ = load_settings(settings)
+    except (ValueError, UnicodeDecodeError):
+        print(MANUAL.format(label=label), file=sys.stderr)
+        return 3
+    if not os.path.exists(backup):
+        prev = data.get(KEY)
+        # um ATOMTERM já ativo sem backup não é o "original": nesse caso, volta ao padrão do VS Code
+        keep = KEY in data and not (isinstance(prev, str) and prev.startswith("ATOMTERM"))
+        os.makedirs(os.path.dirname(os.path.abspath(backup)), exist_ok=True)
+        Path(backup).write_text((json.dumps(prev, ensure_ascii=False) if keep else ABSENT) + "\n", encoding="utf-8")
+    if data.get(KEY) != label:
+        data[KEY] = label
+        write_atomic(settings, data)
+    print(f"VS Code: {KEY} = {label}")
+    return 0
+
+
+def cmd_unset(settings, backup):
+    try:
+        data, existed = load_settings(settings)
+    except (ValueError, UnicodeDecodeError):
+        print('O settings.json do VS Code tem comentários (JSONC) e não foi alterado.\n'
+              'Para reverter manualmente: Ctrl+K Ctrl+T no VS Code e escolha outro tema.', file=sys.stderr)
+        return 3
+    cur = data.get(KEY)
+    if existed and isinstance(cur, str) and cur.startswith("ATOMTERM"):
+        try:
+            raw = Path(backup).read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            raw = ABSENT
+        if raw == ABSENT:
+            del data[KEY]
+            msg = f"VS Code: {KEY} removido (tema padrão)"
+        else:
+            data[KEY] = json.loads(raw)
+            msg = f"VS Code: {KEY} restaurado para {data[KEY]}"
+        write_atomic(settings, data)
+        print(msg)
+    else:
+        print("VS Code: o tema atual não é do ATOMTERM; nada a restaurar")
+    try:
+        os.unlink(backup)
+    except FileNotFoundError:
+        pass
+    return 0
+
+
+# ------------------------------------------------------------------ prévia visual
+PY_SAMPLE = '''# reactor.py — NUCLEUS INDUSTRIES · monitor do núcleo
+from dataclasses import dataclass
+
+LIMITE_TEMP = 85.0  # °C, acima disso: alerta âmbar
+
+
+@dataclass
+class Reator:
+    nome: str
+    temperatura: float = 21.5
+    ativo: bool = True
+
+    def status(self, carga: int = 3) -> str:
+        """Retorna a linha de status do terminal."""
+        if self.temperatura >= LIMITE_TEMP or not self.ativo:
+            return f"ALERTA: {self.nome} em {self.temperatura:.1f} °C"
+        nivel = "■" * carga + "·" * (10 - carga)
+        return f"[{nivel}] {self.nome} OK\\n"
+
+
+print(Reator("NÚCLEO-7").status(carga=7))
+'''
+
+JSON_SAMPLE = '''{
+    "workbench.colorTheme": "{label}",
+    "editor.cursorStyle": "block",
+    "editor.fontFamily": "Fira Mono",
+    "editor.fontSize": 14,
+    "terminal.integrated.cursorBlinking": true,
+    "nucleus.reator": {
+        "id": "NÚCLEO-7",
+        "limite": 85.0,
+        "sirene": null
+    }
+}
+'''
+
+PY_KW = {"from", "import", "class", "def", "return", "if", "else", "elif", "for", "in", "while", "not",
+         "and", "or", "is", "with", "as", "pass"}
+PY_TOKENS = re.compile(r'''(?P<doc>"""[\s\S]*?""")|(?P<comment>\#[^\n]*)|(?P<fstr>f"[^"\n]*")|(?P<str>"[^"\n]*")
+    |(?P<deco>@\w+)|(?P<num>\b\d+(?:\.\d+)?\b)|(?P<name>[A-Za-z_À-ú][\wÀ-ú]*)|(?P<op>->|>=|[-+*/=<>])
+    |(?P<punct>[()\[\]{}:,.])|(?P<ws>\s+)|(?P<other>.)''', re.X)
+
+
+def py_tokens(src):
+    out, prev = [], None
+    toks = [(m.lastgroup, m.group()) for m in PY_TOKENS.finditer(src)]
+    for i, (kind, text) in enumerate(toks):
+        nxt = next((t for k, t in toks[i + 1:] if k != "ws"), "")
+        if kind == "doc":
+            scope = "string.quoted.docstring.multi.python"
+        elif kind == "comment":
+            scope = "comment.line.number-sign.python"
+        elif kind == "fstr":
+            for part in re.split(r"(\{[^}]*\})|(\\n)", text):
+                if not part:
+                    continue
+                if part == "\\n":
+                    out.append(("constant.character.escape.python", part))
+                elif part.startswith("{"):
+                    inner = part[1:-1]
+                    name, _, fmt = inner.partition(":")
+                    out.append(("constant.character.format.placeholder.other.python", "{"))
+                    for j, seg in enumerate(name.split(".")):
+                        if j:
+                            out.append(("punctuation.separator.period.python", "."))
+                        out.append(("variable.language.special.self.python" if seg == "self"
+                                    else "variable.other.property.python" if j else "variable.other.readwrite.python", seg))
+                    if fmt:
+                        out.append(("storage.type.format.python", ":" + fmt))
+                    out.append(("constant.character.format.placeholder.other.python", "}"))
+                else:
+                    out.append(("string.quoted.single.python", part))
+            continue
+        elif kind == "str":
+            scope = "string.quoted.double.python"
+        elif kind == "deco":
+            scope = "entity.name.function.decorator.python"
+        elif kind == "num":
+            scope = "constant.numeric.float.python"
+        elif kind == "name":
+            if text in ("True", "False", "None"):
+                scope = "constant.language.python"
+            elif text in ("class",):
+                scope = "storage.type.class.python"
+            elif text == "def":
+                scope = "storage.type.function.python"
+            elif text in PY_KW:
+                scope = "keyword.control.flow.python"
+            elif prev == "def":
+                scope = "entity.name.function.python"
+            elif prev == "class":
+                scope = "entity.name.type.class.python"
+            elif text == "self":
+                scope = "variable.language.special.self.python"
+            elif text in ("print", "len", "range"):
+                scope = "support.function.builtin.python"
+            elif text in ("str", "int", "float", "bool"):
+                scope = "support.type.python"
+            elif text.isupper() and len(text) > 1:
+                scope = "variable.other.constant.python"
+            elif nxt == "(":
+                scope = "entity.name.type.class.python" if text[0].isupper() else "meta.function-call.generic.python"
+            elif nxt == "=" and out and out[-1][1] in ("(", ","):
+                scope = "variable.parameter.function-call.python"
+            elif out and out[-1][1] == ".":
+                scope = "variable.other.property.python" if nxt != "(" else "meta.function-call.generic.python"
+            elif nxt == ":" and out and out[-1][1] in ("(", ",", " ", "    ") or (nxt == ":" and prev == ","):
+                scope = "variable.parameter.function.language.python"
+            else:
+                scope = "variable.other.readwrite.python"
+            prev = text
+            out.append((scope, text))
+            continue
+        elif kind == "op":
+            scope = "keyword.operator.python"
+        elif kind == "punct":
+            scope = "punctuation.separator.python"
+        else:
+            scope = ""
+        if kind != "ws":
+            prev = text
+        out.append((scope, text))
+    return out
+
+
+def json_tokens(src):
+    out = []
+    for m in re.finditer(r'(?P<str>"[^"]*")(?P<colon>\s*:)?|(?P<num>-?\d+(?:\.\d+)?)|(?P<lit>true|false|null)'
+                         r'|(?P<punct>[{}\[\],:])|(?P<ws>\s+)', src):
+        if m.group("str"):
+            out.append(("support.type.property-name.json" if m.group("colon") else "string.quoted.double.json",
+                        m.group("str")))
+            if m.group("colon"):
+                out.append(("punctuation.separator.dictionary.key-value.json", m.group("colon")))
+        elif m.group("num"):
+            out.append(("constant.numeric.json", m.group()))
+        elif m.group("lit"):
+            out.append(("constant.language.json", m.group()))
+        elif m.group("punct"):
+            out.append(("punctuation.definition.dictionary.json", m.group()))
+        else:
+            out.append(("", m.group()))
+    return out
+
+
+def resolve(rules, scope, default):
+    """Aplica as tokenColors como o VS Code: vence o seletor mais específico que é prefixo do escopo."""
+    best, best_len, style = default, -1, ""
+    for r in rules:
+        sels = r["scope"] if isinstance(r["scope"], list) else [r["scope"]]
+        for sel in sels:
+            if " " in sel:
+                continue
+            if scope == sel or scope.startswith(sel + "."):
+                n = sel.count(".") + 1
+                if n > best_len:
+                    best_len = n
+                    best = r["settings"].get("foreground", default)
+                    style = r["settings"].get("fontStyle", "")
+    return best, style
+
+
+def render_code(tokens, th, current_line=None):
+    rules, fg = th["tokenColors"], th["colors"]["editor.foreground"]
+    lines, cur = [], []
+    for scope, text in tokens:
+        for k, piece in enumerate(text.split("\n")):
+            if k:
+                lines.append(cur)
+                cur = []
+            if piece:
+                color, style = resolve(rules, scope, fg) if scope else (fg, "")
+                css = f"color:{color}"
+                if "italic" in style:
+                    css += ";font-style:italic"
+                if "bold" in style:
+                    css += ";font-weight:bold"
+                cur.append(f'<span style="{css}">{html.escape(piece)}</span>')
+    if cur:
+        lines.append(cur)
+    rows = []
+    for i, parts in enumerate(lines, 1):
+        cls = "ln cur" if i == current_line else "ln"
+        body = "".join(parts)
+        if i == current_line:
+            body += '<span class="cursor">&nbsp;</span>'
+        rows.append(f'<div class="{cls}"><span class="num">{i}</span><span class="code">{body}</span></div>')
+    return "\n".join(rows)
+
+
+def preview(variant, out):
+    th = theme(variant)
+    c = th["colors"]
+    label = LABELS[variant]
+    py = render_code(py_tokens(PY_SAMPLE), th, current_line=14)
+    js = render_code(json_tokens(JSON_SAMPLE.replace("{label}", label)), th)
+    ansi = [c[f"terminal.ansi{n.capitalize()}"] for n in ANSI] + [c[f"terminal.ansiBright{n.capitalize()}"] for n in ANSI]
+    sw = "".join(f'<span class="sw" style="background:{col}"></span>' for col in ansi[:8])
+    sw2 = "".join(f'<span class="sw" style="background:{col}"></span>' for col in ansi[8:])
+    names = "".join(f'<span class="swl">{n[:3]}</span>' for n in ANSI)
+    names2 = "".join(f'<span class="swl">{n[:3]}</span>' for n in ANSI)
+    A = lambda i: ansi[i]
+    tree = [("▾ NUCLEUS", "dir", ""), ("  ▸ .vscode", "dir", ""), ("  ▾ reator", "dir", ""),
+            ("     reactor.py", "file sel", "M"), ("     sensores.py", "file", "U"),
+            ("     legado.py", "file del", "D"), ("    settings.json", "file", ""),
+            ("    README.md", "file", ""), ("    .env", "file ign", "")]
+    git = {"M": c["gitDecoration.modifiedResourceForeground"], "U": c["gitDecoration.untrackedResourceForeground"],
+           "D": c["gitDecoration.deletedResourceForeground"]}
+    rows = []
+    for text, cls, mark in tree:
+        color = git.get(mark, c["gitDecoration.ignoredResourceForeground"] if "ign" in cls else c["sideBar.foreground"])
+        rows.append(f'<div class="tr {cls}" style="color:{color}"><span>{html.escape(text)}</span>'
+                    f'<span>{mark}</span></div>')
+    page = f"""<!doctype html><html><head><meta charset="utf-8"><title>{label}</title><style>
+*{{box-sizing:border-box;margin:0;padding:0}}
+body{{width:1400px;height:900px;overflow:hidden;background:{c['editor.background']};
+  font:13px/1.55 "Fira Mono","DejaVu Sans Mono",monospace;color:{c['foreground']};display:flex;flex-direction:column}}
+.title{{height:32px;background:{c['titleBar.activeBackground']};color:{c['titleBar.activeForeground']};
+  border-bottom:1px solid {c['titleBar.border']};display:flex;align-items:center;padding:0 12px;gap:18px}}
+.title .cc{{margin:0 auto;width:420px;text-align:center;background:{c['commandCenter.background']};
+  border:1px solid {c['commandCenter.border']};color:{c['commandCenter.foreground']};padding:1px 0}}
+.title .menu span{{margin-right:14px;color:{c['titleBar.activeForeground']}}}
+.main{{flex:1;display:flex;min-height:0}}
+.act{{width:48px;background:{c['activityBar.background']};border-right:1px solid {c['activityBar.border']};
+  display:flex;flex-direction:column;align-items:center;padding-top:6px;gap:4px}}
+.act div{{width:48px;height:44px;display:flex;align-items:center;justify-content:center;font-size:20px;
+  color:{c['activityBar.inactiveForeground']};position:relative}}
+.act .on{{color:{c['activityBar.foreground']};border-left:2px solid {c['activityBar.activeBorder']};
+  background:{c['activityBar.activeBackground']}}}
+.act .badge{{position:absolute;right:7px;bottom:7px;font-size:9px;line-height:14px;min-width:14px;height:14px;
+  border-radius:7px;text-align:center;background:{c['activityBarBadge.background']};color:{c['activityBarBadge.foreground']}}}
+.side{{width:250px;background:{c['sideBar.background']};border-right:1px solid {c['sideBar.border']};display:flex;flex-direction:column}}
+.side h3{{font-size:11px;font-weight:normal;letter-spacing:1px;padding:8px 14px;color:{c['sideBarTitle.foreground']}}}
+.side .sec{{font-size:11px;padding:3px 10px;background:{c['sideBarSectionHeader.background']};
+  color:{c['sideBarSectionHeader.foreground']};border-top:1px solid {c['sideBarSectionHeader.border']};
+  border-bottom:1px solid {c['sideBarSectionHeader.border']}}}
+.tr{{display:flex;justify-content:space-between;padding:1px 14px 1px 10px;white-space:pre}}
+.tr.sel{{background:{c['list.activeSelectionBackground']};outline:1px solid {c['list.focusOutline']};outline-offset:-1px}}
+.tr.del span:first-child{{text-decoration:line-through}}
+.search{{margin:10px;padding:3px 6px;background:{c['input.background']};border:1px solid {c['input.border']};
+  color:{c['input.placeholderForeground']}}}
+.btn{{margin:4px 10px;padding:4px;text-align:center;background:{c['button.background']};color:{c['button.foreground']}}}
+.btn2{{margin:4px 10px;padding:4px;text-align:center;background:{c['button.secondaryBackground']};color:{c['button.secondaryForeground']}}}
+.work{{flex:1;display:flex;flex-direction:column;min-width:0}}
+.editors{{flex:1;display:flex;min-height:0}}
+.group{{flex:1;display:flex;flex-direction:column;min-width:0;border-right:1px solid {c['editorGroup.border']}}}
+.tabs{{height:35px;display:flex;background:{c['editorGroupHeader.tabsBackground']};border-bottom:1px solid {c['editorGroupHeader.tabsBorder']}}}
+.tab{{padding:0 16px;display:flex;align-items:center;gap:8px;background:{c['tab.inactiveBackground']};
+  color:{c['tab.inactiveForeground']};border-right:1px solid {c['tab.border']}}}
+.tab.on{{background:{c['tab.activeBackground']};color:{c['tab.activeForeground']};border-top:1px solid {c['tab.activeBorderTop']};
+  margin-bottom:-1px}}
+.tab .dot{{color:{c['tab.activeModifiedBorder']}}}
+.crumb{{height:22px;padding:0 14px;color:{c['breadcrumb.foreground']};background:{c['breadcrumb.background']}}}
+.crumb b{{color:{c['breadcrumb.focusForeground']};font-weight:normal}}
+.ed{{flex:1;background:{c['editor.background']};overflow:hidden;position:relative;font-size:13.5px;line-height:20px}}
+.ln{{display:flex;white-space:pre;border:1px solid transparent}}
+.ln.cur{{background:{c['editor.lineHighlightBackground']};border-color:{c['editor.lineHighlightBorder']}}}
+.num{{width:52px;padding-right:18px;text-align:right;color:{c['editorLineNumber.foreground']};flex:none}}
+.cur .num{{color:{c['editorLineNumber.activeForeground']}}}
+.cursor{{background:{c['editorCursor.foreground']}}}
+.sel{{background:{c['editor.selectionBackground']}}}
+.mini{{position:absolute;right:14px;top:0;width:60px;height:100%;background:{c['minimap.background']};
+  border-left:1px solid {c['editorGroup.border']}}}
+.mini .sl{{position:absolute;top:0;left:0;right:0;height:170px;background:{c['minimapSlider.background']}}}
+.scroll{{position:absolute;right:0;top:0;width:14px;height:100%;box-shadow:inset 1px 0 0 {c['editorOverviewRuler.border']}}}
+.scroll .th{{position:absolute;top:0;left:3px;right:3px;height:180px;background:{c['scrollbarSlider.background']}}}
+.scroll .mk{{position:absolute;left:3px;right:3px;height:3px}}
+.hover{{position:absolute;left:150px;top:472px;width:430px;background:{c['editorHoverWidget.background']};
+  border:1px solid {c['editorHoverWidget.border']};color:{c['editorHoverWidget.foreground']};padding:6px 10px;
+  box-shadow:0 2px 8px {c['widget.shadow']};font-size:12.5px}}
+.hover .w{{color:{c['editorWarning.foreground']}}}
+.squig{{text-decoration:underline wavy {c['editorWarning.foreground']};text-underline-offset:3px}}
+.panel{{height:250px;background:{c['panel.background']};border-top:1px solid {c['panel.border']};display:flex;flex-direction:column}}
+.ptabs{{display:flex;gap:22px;padding:6px 18px 0;font-size:11px;letter-spacing:.5px}}
+.ptabs span{{color:{c['panelTitle.inactiveForeground']};padding-bottom:4px}}
+.ptabs .on{{color:{c['panelTitle.activeForeground']};border-bottom:1px solid {c['panelTitle.activeBorder']}}}
+.term{{padding:8px 18px;color:{c['terminal.foreground']};background:{c['terminal.background']};white-space:pre;line-height:19px}}
+.sw{{display:inline-block;width:46px;height:14px;margin-right:6px;vertical-align:middle;border:1px solid {c['panel.border']}}}
+.swl{{display:inline-block;width:46px;margin-right:6px;font-size:11px;color:{c['descriptionForeground']}}}
+.tcur{{background:{c['terminalCursor.foreground']}}}
+.status{{height:24px;background:{c['statusBar.background']};color:{c['statusBar.foreground']};display:flex;align-items:center;
+  font-size:12px;border-top:1px solid {c['statusBar.border']}}}
+.status span{{padding:0 10px}}
+.status .rem{{background:{c['statusBarItem.remoteBackground']};color:{c['statusBarItem.remoteForeground']};height:100%;
+  display:flex;align-items:center;padding:0 12px}}
+.status .sp{{flex:1}}
+.notif{{position:absolute;right:16px;bottom:34px;width:360px;background:{c['notifications.background']};
+  border:1px solid {c['notifications.border']};color:{c['notifications.foreground']};padding:10px 12px;
+  box-shadow:0 2px 10px {c['widget.shadow']};font-size:12.5px}}
+.notif .i{{color:{c['notificationsInfoIcon.foreground']}}}
+.notif a{{color:{c['notificationLink.foreground']}}}
+</style></head><body>
+<div class="title"><span style="color:{c['activityBar.activeBorder']}">☢</span><span class="menu"><span>Arquivo</span><span>Editar</span><span>Seleção</span><span>Ver</span><span>Terminal</span></span>
+<span class="cc">⌕ nucleus — {label}</span><span style="color:{c['titleBar.inactiveForeground']}">— ▢ ✕</span></div>
+<div class="main">
+ <div class="act"><div class="on">❐<span class="badge">2</span></div><div>⌕</div><div>⑂</div><div>▷</div><div>⊞</div></div>
+ <div class="side"><h3>EXPLORADOR</h3><div class="sec">▾ NUCLEUS</div>{''.join(rows[1:])}
+  <div class="sec" style="margin-top:14px">▾ CONTROLE DE CÓDIGO</div>
+  <div class="search">Mensagem (Ctrl+Enter para confirmar)</div>
+  <div class="btn">✓ Confirmar</div><div class="btn2">Sincronizar alterações</div>
+  <div class="sec" style="margin-top:14px">▸ LINHA DO TEMPO</div></div>
+ <div class="work">
+  <div class="editors">
+   <div class="group">
+    <div class="tabs"><div class="tab on">reactor.py <span class="dot">●</span></div><div class="tab">sensores.py</div></div>
+    <div class="crumb">reator › reactor.py › <b>Reator</b> › status</div>
+    <div class="ed">{py}
+     <div class="hover"><span class="w">⚠ Aviso:</span> <span style="color:{c['editorHoverWidget.foreground']}">"ativo" é verificado depois da temperatura</span><br>
+     <span style="color:{c['descriptionForeground']}">nucleus-lint(W204) · </span><span style="color:{c['textLink.foreground']}">Corrigir rápido (Ctrl+.)</span></div>
+     <div class="mini"><div class="sl"></div></div>
+     <div class="scroll"><div class="th"></div><div class="mk" style="top:120px;background:{c['editorOverviewRuler.warningForeground']}"></div>
+      <div class="mk" style="top:260px;background:{c['editorOverviewRuler.errorForeground']}"></div></div>
+    </div>
+   </div>
+   <div class="group" style="flex:.72">
+    <div class="tabs"><div class="tab on">settings.json</div><div class="tab">README.md</div></div>
+    <div class="crumb">.vscode › <b>settings.json</b></div>
+    <div class="ed">{js}</div>
+   </div>
+  </div>
+  <div class="panel">
+   <div class="ptabs"><span>PROBLEMAS <b style="color:{c['badge.foreground']};background:{c['badge.background']};padding:0 5px;border-radius:7px;font-weight:normal">2</b></span><span>SAÍDA</span><span>CONSOLE DE DEPURAÇÃO</span><span class="on">TERMINAL</span></div>
+   <div class="term"><span style="color:{A(4)}">┌─[</span><span style="color:{A(2)}">☢ operador@nucleus</span><span style="color:{A(4)}">]─[</span><span style="color:{A(14)}">~/nucleus</span><span style="color:{A(4)}">]</span>
+<span style="color:{A(4)}">└─▶</span> python reator/reactor.py
+[<span style="color:{A(10)}">■■■■■■■</span><span style="color:{A(8)}">···</span>] NÚCLEO-7 <span style="color:{A(2)}">OK</span>   <span style="color:{A(3)}">⚠ aviso: refrigeração em 78%</span>   <span style="color:{A(1)}">✖ erro: sensor 3 offline</span>
+<span style="color:{A(4)}">└─▶</span> ls --color  <span style="color:{A(12)}">reator/</span>  <span style="color:{A(10)}">iniciar.sh</span>  <span style="color:{A(13)}">nucleo.png</span>  <span style="color:{A(9)}">core.tar.gz</span>  <span style="color:{A(6)}">link-reator</span>  <span style="color:{A(7)}">README.md</span>
+ normal {names}
+        {sw}
+ bright {names2}
+        {sw2}
+<span style="color:{A(4)}">└─▶</span> <span class="tcur"> </span></div>
+  </div>
+ </div>
+</div>
+<div class="status"><span class="rem">☢ NUCLEUS</span><span>⑂ main*</span><span>✖ 1  ⚠ 1</span><span class="sp"></span>
+<span>Ln 14, Col 41</span><span>Espaços: 4</span><span>UTF-8</span><span>Python 3.12</span><span>{label}</span></div>
+<div class="notif"><span class="i">ⓘ</span> Tema <b>{label}</b> ativado. <a>Configurar cursor em bloco</a></div>
+</body></html>"""
+    Path(out).write_text(page, encoding="utf-8")
+    print(out)
+
+
+# ------------------------------------------------------------------ CLI
+def usage():
+    print(__doc__.strip(), file=sys.stderr)
+    return 2
+
+
+def main(argv):
+    if not argv:
+        return usage()
+    cmd, args = argv[0], argv[1:]
+    if cmd == "build" and len(args) == 1:
+        build(args[0])
+        return 0
+    if cmd == "theme-name" and len(args) == 1 and args[0] in LABELS:
+        print(LABELS[args[0]])
+        return 0
+    if cmd == "set" and len(args) == 3 and args[0] in LABELS:
+        return cmd_set(*args)
+    if cmd == "unset" and len(args) == 2:
+        return cmd_unset(*args)
+    if cmd == "preview" and len(args) == 2 and args[0] in LABELS:
+        preview(*args)
+        return 0
+    return usage()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

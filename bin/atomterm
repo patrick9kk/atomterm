@@ -324,6 +324,22 @@ restore_sounds() {   # antes do restore(), que apaga o backup
   rmdir "$SOUNDS_HOME" 2>/dev/null || true
 }
 
+# ---------- VS Code: tema de cores ATOMTERM (só se o comando code existir) ----------
+VSCODE_SETTINGS="$CONF/Code/User/settings.json"
+
+apply_vscode() {
+  command -v code >/dev/null || return 0
+  python3 "$ROOT/bin/atomterm-vscode" build "$THEMES/vscode" >/dev/null || { info "VS Code: falha ao gerar a extensão (ignorado)"; return 0; }
+  code --install-extension "$THEMES/vscode/atomterm-theme.vsix" --force >/dev/null 2>&1 || { info "VS Code: não consegui instalar a extensão (ignorado)"; return 0; }
+  python3 "$ROOT/bin/atomterm-vscode" set "$1" "$VSCODE_SETTINGS" "$BACKUP/vscode-theme" >/dev/null || true   # 3 = JSONC: só mostra a instrução
+}
+
+restore_vscode() {   # antes do restore(), que apaga o backup
+  command -v code >/dev/null || return 0
+  python3 "$ROOT/bin/atomterm-vscode" unset "$VSCODE_SETTINGS" "$BACKUP/vscode-theme" >/dev/null || true
+  code --uninstall-extension atomterm.atomterm-theme >/dev/null 2>&1 || true
+}
+
 sounds_test() {
   local s
   for s in atomterm-boot service-login message-new-instant dialog-information complete dialog-warning \
@@ -627,6 +643,7 @@ apply() {
   apply_icons_cursors "$v"                       # antes do tema, que passa a apontar para os ícones
   apply_sounds
   apply_kbd "$v"
+  apply_vscode "$v"
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   bashrc_add
 }
@@ -661,6 +678,7 @@ cmd_off() {
   restore_cursor
   restore_sounds
   restore_kbd
+  restore_vscode
   restore
   remove_icons_cursors
   bashrc_remove

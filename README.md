@@ -113,6 +113,13 @@ e o brilho azul da **radiação Cherenkov**.
   `grep`, mensagens do compilador, páginas de `man`, `git` (diff, status, branches, log; por variáveis de
   ambiente, sem tocar no `~/.gitconfig`) e `nano` (barras, seleção e números de linha) nas cores da variante.
   Tudo vem do bloco do `.bashrc`, então some no `off`.
+- **VS Code:** extensão de tema gerada por código (`bin/atomterm-vscode`), com 3 temas
+  (Completa, Cherenkov, RobCo). Cada um tem cerca de 360 cores de interface, realce de sintaxe e as
+  16 cores do terminal integrado iguais às do COSMIC Terminal, com contraste AA.
+  - O `on` instala a extensão e ativa o tema da variante; o `switch` troca o tema.
+  - O `off` devolve o tema anterior e desinstala a extensão.
+  - Só a chave `workbench.colorTheme` do `settings.json` é tocada. Se o arquivo tiver comentários,
+    nada é alterado e o tema fica para escolher em Ctrl+K Ctrl+T.
 - **Teclado RGB do Acer Predator** (se o `predator-control` estiver instalado): as 4 zonas nas cores da
   variante. O `off` devolve o modo, as cores e o brilho originais. `atomterm kbd off` desliga só isso.
 - **Tela de boot (fase 6):** tema Plymouth com o módulo `script`.
@@ -207,6 +214,7 @@ atomterm boot build|setup|remove|status|test   tela de boot (setup/remove pedem 
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |
 | `bin/atomterm-plymouth`, `wallpaper/plymouth.html`, `share/plymouth/` | Gera e valida o tema de boot (Plymouth) |
 | `preview/boot.html` | Prévia da tela de boot no navegador, com os mesmos PNGs do tema |
+| `bin/atomterm-vscode` | Gera a extensão de tema do VS Code e ativa/desativa o tema |
 | `bin/atomterm-sounds` | Sintetiza o tema de sons (WAV) e toca os sons dos eventos |
 | `bin/atomterm-widget` | Painel de status TERMLINK (usado pelo `atomterm-bg`; `--preview` para testar) |
 | `bin/atomterm-bg` | Mostra o wallpaper animado e o painel atrás das janelas; congela na bateria |

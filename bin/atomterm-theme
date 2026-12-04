@@ -24,7 +24,7 @@ SRC2_BUILDER = SYS / "com.system76.CosmicTheme.Dark.Builder" / "v2"
 ICON_THEME = "atomterm-icons"
 CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "atomterm"
 MONO_UI = not (CONF / "font-sans").exists()      # atomterm font sans: mantém a fonte normal do sistema
-PLAIN = {"sobria"}                               # variantes discretas: fonte e ícones normais do sistema
+PLAIN = {"sobria"}                               # variantes discretas: fonte normal do sistema, cantos suaves
 
 
 def ui_font():
@@ -128,7 +128,7 @@ def write_v2(cosmic, v, dark, light, accent):
     """Tema v2 (o que o COSMIC 1.x realmente lê) + Builder v2 (base do app Configurações)."""
     fam = ui_font() if MONO_UI and v not in PLAIN else None
     radii = RADII_PLAIN if v in PLAIN else RADII
-    icons = ICONS_OK and v not in PLAIN
+    icons = ICONS_OK
     out = cosmic / "com.system76.CosmicTheme.Dark" / "v2"
     out.mkdir(parents=True, exist_ok=True)
     for f in SRC2.iterdir():

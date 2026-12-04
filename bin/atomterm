@@ -286,8 +286,11 @@ THEMES="$DATA/themes"
 
 apply_icons_cursors() {
   local v=$1
-  if [[ $v == sobria ]]; then   # discreta: ícones e cursor normais do sistema (o backup fica para o off)
-    rm -f "$ICONS_HOME/atomterm-icons" "$ICONS_HOME/atomterm-cursors"
+  if [[ $v == sobria ]]; then   # discreta: ícones de traço limpo; cursor normal do sistema (o backup fica para o off)
+    mkdir -p "$THEMES"
+    python3 "$ROOT/bin/atomterm-icons" "$v" "$THEMES/icons-$v" >/dev/null
+    ln -sfn "$THEMES/icons-$v" "$ICONS_HOME/atomterm-icons"
+    rm -f "$ICONS_HOME/atomterm-cursors"
     [[ -f $BACKUP/cursor-theme ]] || return 0
     restore_gs org.gnome.desktop.interface cursor-theme "$BACKUP/cursor-theme" || true
     if [[ -f $BACKUP/default-index.theme ]]; then cp -a "$BACKUP/default-index.theme" "$ICONS_HOME/default/index.theme"

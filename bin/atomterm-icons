@@ -13,7 +13,7 @@ Os simbólicos do Cosmic não são recoloridos. Por cima deles vem uma terceira 
      pixel a pixel numa grade de 16 px em uma cor só (#bebebe), que o COSMIC/GTK trocam pela
      cor do tema.
 
-Uso: atomterm-icons <full|cherenkov|robco> <pasta de saída>
+Uso: atomterm-icons <full|cherenkov|robco|sobria> <pasta de saída>
 """
 import colorsys
 import math
@@ -32,6 +32,7 @@ RAMP = {   # tom escuro, tom claro da rampa que substitui os cinzas do Cosmic
     "full":      ((10, 52, 98), (72, 178, 255)),
     "cherenkov": ((8, 44, 96), (110, 200, 255)),
     "robco":     ((10, 70, 30), (72, 232, 122)),
+    "sobria":    ((38, 46, 58), (150, 172, 198)),
 }
 L_DARK, L_LIGHT = 0.25, 0.65          # luminância dos cinzas do Cosmic que viram as pontas da rampa
 HEX = re.compile(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
@@ -53,7 +54,9 @@ PALETTES = {   # L contorno, G glifo, A realce, D detalhe fino, C miolo
     "full":      dict(L="#4FB4FF", G="#E6EEF2", A="#FFB000", D="#2D7DB8", C="#04121C"),
     "cherenkov": dict(L="#7FD4FF", G="#7FD4FF", A="#E2F6FF", D="#2E9BFF", C="#020A18"),
     "robco":     dict(L="#3DFF7A", G="#3DFF7A", A="#C4FFD6", D="#1F9E52", C="#04140A"),
+    "sobria":    dict(L="#7E9FC4", G="#D8DEE4", A="#D9A55B", D="#4E6A88", C="#20252C"),   # azul-aço, sem neon
 }
+NO_GLOW = {"sobria"}
 W = 4          # traço do contorno: 4 unidades = 1 px em 16 px
 GW = 3.5       # traço dos glifos
 
@@ -194,7 +197,11 @@ class Icon:
                   + P((x1, y1 - m), (x1, y1), (x1 - m, y1)) + P((x0 + m, y1), (x0, y1), (x0, y1 - m)),
                   c=c, w=w, op=op)
 
-    def svg(self, pal):
+    def svg(self, pal, glow=True):
+        if not glow:                                  # variante discreta: traço limpo, sem brilho
+            s = ('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
+                 '<g stroke-linejoin="round">' + "".join(self.body) + "</g></svg>\n")
+            return Template(s).substitute(pal)
         s = ('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">'
              '<defs><filter id="h" x="-20%" y="-20%" width="140%" height="140%">'
              '<feGaussianBlur stdDeviation="2"/></filter></defs>'
@@ -1729,7 +1736,7 @@ def main():
     for name, (ctx, fn, aliases) in D.items():
         ic = Icon()
         fn(ic)
-        put(out / "scalable" / ctx / f"{name}.svg", ic.svg(pal))
+        put(out / "scalable" / ctx / f"{name}.svg", ic.svg(pal, glow=v not in NO_GLOW))
         owner[name] = ctx
         for a in aliases:
             if a not in owner:

@@ -2,8 +2,8 @@
 """ATOMTERM THEME — gera o tema da interface do COSMIC para uma variante.
 
 O COSMIC só recalcula o tema quando algo muda no app Configurações, então este
-script parte do tema escuro padrão do sistema (/usr/share/cosmic/...Dark/v1) e
-recolore cada cor:
+script parte do tema escuro padrão do sistema (/usr/share/cosmic/...Dark/v2, e
+também v1 para versões antigas do COSMIC) e recolore cada cor:
   · cinzas (fundos, painéis, botões, texto) → rampa escura azulada/esverdeada da variante
   · o ciano de destaque padrão e seus tons    → azul Cherenkov ou verde fósforo
   · verde/amarelo/vermelho de status          → mantidos
@@ -12,11 +12,20 @@ Também deixa os cantos mais retos (visual de terminal) e pinta a borda da janel
 Uso: atomterm-theme <full|cherenkov|robco> <pasta ~/.config/cosmic>
 """
 import colorsys
+import os
 import re
 import sys
 from pathlib import Path
 
-SRC = Path("/usr/share/cosmic/com.system76.CosmicTheme.Dark/v1")
+SYS = Path("/usr/share/cosmic")
+SRC = SYS / "com.system76.CosmicTheme.Dark" / "v1"        # COSMIC antigo: cores em floats
+SRC2 = SYS / "com.system76.CosmicTheme.Dark" / "v2"       # COSMIC 1.x: cores em hex #RRGGBBAA
+SRC2_BUILDER = SYS / "com.system76.CosmicTheme.Dark.Builder" / "v2"
+ICON_THEME = "atomterm-icons"
+ICONS_OK = (Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "icons" / ICON_THEME / "index.theme").exists()   # só usa se instalado
+FROSTED = ("frosted_windows", "frosted_panel", "frosted_applets", "frosted_system_interface",
+           "frosted_maximized_apps")
+NEUTRAL_TINT = {"full": (0.118, 0.227, 0.353), "cherenkov": (0.118, 0.227, 0.353), "robco": (0.118, 0.290, 0.165)}
 
 VARIANTS = {   # escuro da rampa, claro da rampa (texto), destaque
     "full":      ((0.008, 0.040, 0.063), (0.902, 0.973, 1.000), (0.180, 0.608, 1.000)),
@@ -35,7 +44,15 @@ RADII = """(
     radius_xl: (6.0, 6.0, 6.0, 6.0),
 )"""
 
+HEX = re.compile(r"#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})")
 COLOR = re.compile(r"red:\s*([-\d.e]+),\s*green:\s*([-\d.e]+),\s*blue:\s*([-\d.e]+)")
+
+
+def put(path, text):
+    """Grava de forma atômica: o COSMIC observa a pasta e não pode ler um arquivo pela metade."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
 
 
 def recolor(rgb, dark, light, accent):
@@ -57,6 +74,56 @@ def transform(text, dark, light, accent):
         nr, ng, nb = recolor(rgb, dark, light, accent)
         return f"red: {nr:.7f}, green: {ng:.7f}, blue: {nb:.7f}"
     return COLOR.sub(sub, text)
+
+
+def transform_hex(text, dark, light, accent):
+    def sub(m):
+        rgb = tuple(int(m.group(1)[i:i + 2], 16) / 255 for i in (0, 2, 4))
+        return hexc(recolor(rgb, dark, light, accent))[:-2] + m.group(2).upper()
+    return HEX.sub(sub, text)
+
+
+def hexc(c):
+    return "#" + "".join(f"{round(max(0.0, min(1.0, x)) * 255):02X}" for x in c) + "FF"
+
+
+def write_v2(cosmic, v, dark, light, accent):
+    """Tema v2 (o que o COSMIC 1.x realmente lê) + Builder v2 (base do app Configurações)."""
+    out = cosmic / "com.system76.CosmicTheme.Dark" / "v2"
+    out.mkdir(parents=True, exist_ok=True)
+    for f in SRC2.iterdir():
+        text = f.read_text()
+        if f.name == "corner_radii":
+            text = RADII
+        elif f.name == "window_hint":
+            text = srgb(accent)                       # v2: window_hint é Rgb em struct, não hex
+        elif f.name == "name":
+            text = f'"atomterm-{v}"'
+        elif f.name in FROSTED:
+            text = "false"                            # sólido, sem desfoque: visual de terminal
+        elif f.name == "icon_theme" and ICONS_OK:
+            text = f'"{ICON_THEME}"'                  # pastas e lugares recoloridos (atomterm-icons)
+        else:
+            text = transform_hex(text, dark, light, accent)
+        put(out / f.name, text)
+
+    b = cosmic / "com.system76.CosmicTheme.Dark.Builder" / "v2"
+    b.mkdir(parents=True, exist_ok=True)
+    bg = recolor((0.10588235,) * 3, dark, light, accent)
+    over = {"accent": f'Some("{hexc(accent)}")', "bg_color": f'Some("{hexc(bg)}")',
+            "window_hint": srgb(accent), "corner_radii": RADII,
+            "neutral_tint": f'Some("{hexc(NEUTRAL_TINT[v])}")'}
+    for f in SRC2_BUILDER.iterdir():
+        if f.name == "icon_theme" and ICONS_OK:
+            text = f'"{ICON_THEME}"'
+        elif f.name in over:
+            text = over[f.name]
+        elif f.name in FROSTED:
+            text = "false"
+        else:
+            text = transform_hex(f.read_text(), dark, light, accent)
+        put(b / f.name, text)
+    return out
 
 
 def srgb(c):
@@ -82,16 +149,18 @@ def main():
             text = "false"
         else:
             text = transform(text, dark, light, accent)
-        (out / f.name).write_text(text)
+        put(out / f.name, text)
 
     # Builder: mantém o app Configurações coerente (se você mexer lá, ele parte destas cores)
     b = cosmic / "com.system76.CosmicTheme.Dark.Builder" / "v1"
     b.mkdir(parents=True, exist_ok=True)
     bg = recolor((0.10588235,) * 3, dark, light, accent)
-    (b / "accent").write_text(srgb(accent))
-    (b / "bg_color").write_text(f"Some((\n    red: {bg[0]:.7f},\n    green: {bg[1]:.7f},\n    blue: {bg[2]:.7f},\n    alpha: 1.0,\n))")
-    (b / "corner_radii").write_text(RADII)
-    (b / "window_hint").write_text(srgb(accent))
+    put(b / "accent", srgb(accent))
+    put(b / "bg_color", f"Some((\n    red: {bg[0]:.7f},\n    green: {bg[1]:.7f},\n    blue: {bg[2]:.7f},\n    alpha: 1.0,\n))")
+    put(b / "corner_radii", RADII)
+    put(b / "window_hint", srgb(accent))
+    if SRC2.is_dir():
+        out = write_v2(cosmic, v, dark, light, accent)
     print(f"tema atomterm-{v} gerado em {out}")
 
 

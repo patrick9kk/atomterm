@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""ATOMTERM ICONS — tema de ícones que herda o Cosmic e recolore pastas e lugares.
+
+Os ícones coloridos de lugares do Cosmic (pastas, pasta pessoal, lixeira, área de trabalho...)
+são gradientes cinza; aqui cada cinza vira um tom da rampa da variante (azul Cherenkov ou
+verde fósforo). O branco dos emblemas e as cores que não são cinza ficam como estão.
+Os ícones simbólicos não precisam disso: o COSMIC já os pinta com a cor do tema.
+
+Uso: atomterm-icons <full|cherenkov|robco> <pasta de saída>
+"""
+import colorsys
+import re
+import sys
+from pathlib import Path
+
+SRC = Path("/usr/share/icons/Cosmic/scalable")
+CONTEXTS = {"places": "Places"}
+
+VARIANTS = {   # tom escuro (aba da pasta), tom claro (frente da pasta)
+    "full":      ((10, 52, 98), (72, 178, 255)),
+    "cherenkov": ((8, 44, 96), (110, 200, 255)),
+    "robco":     ((10, 70, 30), (72, 232, 122)),
+}
+L_DARK, L_LIGHT = 0.25, 0.65          # luminância dos cinzas do Cosmic que viram as pontas da rampa
+
+HEX = re.compile(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
+
+
+def recolor(hexv, dark, light):
+    h = hexv if len(hexv) == 6 else "".join(c * 2 for c in hexv)
+    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    _, s, v = colorsys.rgb_to_hsv(r, g, b)
+    lum = (r + g + b) / 3
+    if s > 0.15 or lum < 0.05 or lum > 0.9:       # colorido, preto ou branco: mantém
+        return "#" + hexv
+    f = max(0.0, min(1.0, (lum - L_DARK) / (L_LIGHT - L_DARK)))
+    return "#" + "".join(f"{round(d + (l - d) * f):02X}" for d, l in zip(dark, light))
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in VARIANTS:
+        sys.exit(__doc__)
+    v, out = sys.argv[1], Path(sys.argv[2])
+    dark, light = VARIANTS[v]
+    dirs = []
+    for ctx in CONTEXTS:
+        dst = out / "scalable" / ctx
+        dst.mkdir(parents=True, exist_ok=True)
+        for f in sorted((SRC / ctx).glob("*.svg")):
+            if f.stem.endswith("-symbolic"):
+                continue
+            text = HEX.sub(lambda m: recolor(m.group(1), dark, light), f.read_text())
+            (dst / f.name).write_text(text)
+        dirs.append(f"scalable/{ctx}")
+    sections = "".join(f"\n[{d}]\nSize=128\nMinSize=8\nMaxSize=512\nType=Scalable\nContext={CONTEXTS[d.split('/')[1]]}\n"
+                       for d in dirs)
+    (out / "index.theme").write_text(
+        "[Icon Theme]\nName=ATOMTERM\nComment=Pastas e lugares nas cores do ATOMTERM\n"
+        f"Inherits=Cosmic,Pop,hicolor\nExample=folder\nDirectories={','.join(dirs)}\n{sections}")
+    print(f"ícones atomterm-{v} gerados em {out}")
+
+
+if __name__ == "__main__":
+    main()

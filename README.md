@@ -54,10 +54,21 @@ e o brilho azul da **radiação Cherenkov**.
 
   Personalize em `~/.config/atomterm/gestures.conf` (ex.: `3 up = cosmic-workspaces`).
 
+- **Apps GTK, ícones e cursor (fase 3):**
+  - O tema agora é gravado no formato **v2** do COSMIC 1.x, que é o que o sistema lê de fato. A fase 2
+    gravava só o v1, então no COSMIC 1.12 a interface continuava com o tema anterior. O v1 segue
+    sendo gravado para versões antigas.
+  - **Apps GTK 3/4 e libadwaita** seguem o tema: o próprio COSMIC regenera o `gtk.css` a partir do v2.
+  - **Ícones `atomterm-icons`:** herda o Cosmic e recolore pastas e lugares (pasta pessoal, lixeira,
+    downloads...) na rampa da variante. Os ícones simbólicos já seguem a cor do tema.
+  - **Cursores `atomterm-cursors`:** visual de monitor vetorial, com miolo escuro, contorno de fósforo
+    na cor da variante, fio preto (visível em fundo claro) e halo. São 24 desenhos (110 nomes,
+    incluindo os de X11 e Qt) em 24, 32, 48 e 64 px. O cursor de espera é um átomo com elétrons
+    girando. Gerados por código em `bin/atomterm-cursors` (formato Xcursor, só biblioteca padrão).
+
 ### Em desenvolvimento
 
-- Próximas fases: apps GTK, ícones e cursor, widget de desktop, sons, tela de boot (Plymouth)
-  e tela de login.
+- Próximas fases: widget de desktop, sons, tela de boot (Plymouth) e tela de login.
 
 ## Instalação
 
@@ -105,7 +116,9 @@ atomterm tray on|off                 botão na barra superior para pausar a anim
 | `bin/atomterm-pip` | Painel de pulso animado (Python, só biblioteca padrão) |
 | `share/atomterm.bash` | Prompt e animação de boot, carregados pelo `~/.bashrc` |
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
-| `bin/atomterm-theme` | Gera o tema da interface do COSMIC para a variante |
+| `bin/atomterm-theme` | Gera o tema da interface do COSMIC (v2 e v1) para a variante |
+| `bin/atomterm-icons` | Gera o tema de ícones (pastas e lugares recoloridos) |
+| `bin/atomterm-cursors` | Gera o tema de cursores (Xcursor) |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |
 | `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e congela na bateria |
@@ -119,6 +132,11 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 - `com.system76.CosmicBackground{,.Dark}/v1/{all,same-on-all}`
 - `com.system76.CosmicTerm/v1/{color_schemes_dark,syntax_theme_dark}`
 - `com.system76.CosmicTheme.Dark/v1/*` e `com.system76.CosmicTheme.Dark.Builder/v1/{accent,bg_color,corner_radii,window_hint}`
+- `com.system76.CosmicTheme.Dark/v2/*` e `com.system76.CosmicTheme.Dark.Builder/v2/*`
+
+Fora do COSMIC, a fase 3 cria `~/.local/share/icons/atomterm-icons`, `atomterm-cursors` e
+`default/index.theme` (cursor do compositor) e troca o `cursor-theme` do GNOME. O `off` desfaz tudo e
+devolve o cursor original.
 
 O wallpaper animado instala `~/.config/systemd/user/atomterm-bg.service`, que o `off` remove.
 O botão da barra usa `atomterm-tray.service` e três ícones em `~/.local/share/icons/hicolor/scalable/status/`

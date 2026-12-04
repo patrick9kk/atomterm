@@ -32,8 +32,13 @@ MANAGED=(
   com.system76.CosmicTheme.Dark.Builder/v1/corner_radii
   com.system76.CosmicTheme.Dark.Builder/v1/window_hint
 )
-for _f in /usr/share/cosmic/com.system76.CosmicTheme.Dark/v1/*; do   # tema calculado (fase 2)
+for _f in /usr/share/cosmic/com.system76.CosmicTheme.Dark/v1/*; do   # tema calculado (fase 2, COSMIC antigo)
   MANAGED+=("com.system76.CosmicTheme.Dark/v1/${_f##*/}")
+done
+for _d in com.system76.CosmicTheme.Dark com.system76.CosmicTheme.Dark.Builder; do   # COSMIC 1.x lê o v2
+  for _f in /usr/share/cosmic/$_d/v2/*; do
+    [[ -e $_f ]] && MANAGED+=("$_d/v2/${_f##*/}")
+  done
 done
 UNIT_DIR="$CONF/systemd/user"
 UNIT="$UNIT_DIR/atomterm-bg.service"
@@ -80,7 +85,9 @@ restore() {
   while read -r kind f; do
     if [[ $kind == existe ]]; then
       mkdir -p "$COSMIC/$(dirname "$f")"
-      cp -a "$BACKUP/files/$f" "$COSMIC/$f"
+      # cópia atômica: o COSMIC observa a pasta e não pode ler um arquivo pela metade
+      cp -a "$BACKUP/files/$f" "$COSMIC/$(dirname "$f")/.atomterm.tmp"
+      mv -f "$COSMIC/$(dirname "$f")/.atomterm.tmp" "$COSMIC/$f"
     else
       rm -f "$COSMIC/$f"
     fi
@@ -217,6 +224,42 @@ tray_stop() {
   icon_cache
 }
 
+# ---------- ícones e cursores (fase 3) ----------
+ICONS_HOME="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
+THEMES="$DATA/themes"
+
+apply_icons_cursors() {
+  local v=$1
+  mkdir -p "$THEMES" "$ICONS_HOME/default"
+  python3 "$ROOT/bin/atomterm-icons" "$v" "$THEMES/icons-$v" >/dev/null
+  python3 "$ROOT/bin/atomterm-cursors" "$v" "$THEMES/cursors-$v" >/dev/null
+  ln -sfn "$THEMES/icons-$v" "$ICONS_HOME/atomterm-icons"
+  ln -sfn "$THEMES/cursors-$v" "$ICONS_HOME/atomterm-cursors"
+  # guarda o cursor original uma única vez (o off devolve)
+  if [[ ! -e $BACKUP/cursor-theme ]]; then
+    gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null > "$BACKUP/cursor-theme" || echo "'default'" > "$BACKUP/cursor-theme"
+    [[ -f $ICONS_HOME/default/index.theme ]] && cp -a "$ICONS_HOME/default/index.theme" "$BACKUP/default-index.theme"
+  fi
+  # compositor: tema "default" do usuário · apps GTK: gsettings
+  printf '[Icon Theme]\nName=Default\nComment=Cursor padrão (ATOMTERM)\nInherits=atomterm-cursors\n' > "$ICONS_HOME/default/index.theme"
+  gsettings set org.gnome.desktop.interface cursor-theme atomterm-cursors 2>/dev/null || true
+}
+
+restore_cursor() {   # roda antes do restore(), que apaga o backup
+  [[ -f $BACKUP/cursor-theme ]] || return 0
+  gsettings set org.gnome.desktop.interface cursor-theme "$(tr -d "'" < "$BACKUP/cursor-theme")" 2>/dev/null || true
+  if [[ -f $BACKUP/default-index.theme ]]; then
+    cp -a "$BACKUP/default-index.theme" "$ICONS_HOME/default/index.theme"
+  else
+    rm -f "$ICONS_HOME/default/index.theme"; rmdir "$ICONS_HOME/default" 2>/dev/null || true
+  fi
+}
+
+remove_icons_cursors() {   # roda depois do restore(), quando o tema já não aponta para eles
+  rm -f "$ICONS_HOME/atomterm-icons" "$ICONS_HOME/atomterm-cursors"
+  rm -rf "$THEMES"
+}
+
 # ---------- gestos de trackpad (independentes do tema) ----------
 GUNIT="$UNIT_DIR/atomterm-gestures.service"
 
@@ -269,6 +312,7 @@ apply() {
   echo "$v" > "$STATE"
   apply_wallpaper "$v"
   apply_terminal "$v"
+  apply_icons_cursors "$v"                       # antes do tema, que passa a apontar para os ícones
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   bashrc_add
 }
@@ -298,7 +342,9 @@ cmd_off() {
   anim_stop
   tray_stop
   rm -f "$CONF/atomterm/force-battery"
+  restore_cursor
   restore
+  remove_icons_cursors
   bashrc_remove
   rm -f "$STATE"
   info "Tema DESLIGADO · configurações originais restauradas."

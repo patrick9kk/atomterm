@@ -50,7 +50,7 @@ def recolor(hexv, dark, light):
 
 # ------------------------------------------------------------------ camada 2: desenhos
 PALETTES = {   # L contorno, G glifo, A realce, D detalhe fino, C miolo
-    "full":      dict(L="#4FB4FF", G="#3DFF7A", A="#FFB000", D="#2D7DB8", C="#04121C"),
+    "full":      dict(L="#4FB4FF", G="#E6EEF2", A="#FFB000", D="#2D7DB8", C="#04121C"),
     "cherenkov": dict(L="#7FD4FF", G="#7FD4FF", A="#E2F6FF", D="#2E9BFF", C="#020A18"),
     "robco":     dict(L="#3DFF7A", G="#3DFF7A", A="#C4FFD6", D="#1F9E52", C="#04140A"),
 }

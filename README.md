@@ -28,17 +28,25 @@ e o brilho azul da **radiação Cherenkov**.
 - **Wallpaper** gerado por código para cada variante.
 - **Backup automático:** o `atomterm off` restaura exatamente as configurações originais.
 
+- **Wallpaper animado:** núcleo atômico 3D desenhado só com letras e símbolos, com órbitas
+  coloridas, sobre uma malha azul de prancha de engenharia (`wallpaper/nucleus.html`).
+  Roda atrás das janelas em todos os monitores via `bin/atomterm-bg` (GTK + layer-shell + WebKit),
+  como serviço do systemd. **Na bateria ele pausa** e fica um quadro estático do núcleo.
+  Gasta cerca de 0,2 núcleo de CPU por monitor na tomada (12 quadros/s).
+
 ### Em desenvolvimento
 
-- `wallpaper/nucleus.html`: wallpaper **animado**, com um núcleo atômico 3D desenhado só com
-  letras e símbolos sobre uma malha azul de prancha de engenharia.
 - Próximas fases: tema da interface COSMIC/GTK, ícones e cursor, widget de desktop, sons,
   tela de boot (Plymouth) e tela de login.
 
 ## Instalação
 
 Requisitos: Pop!_OS 24.04 (COSMIC), bash, python3 e Google Chrome (usado só para gerar os
-wallpapers em modo headless).
+wallpapers estáticos em modo headless). Para o wallpaper animado:
+
+```bash
+sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1
+```
 
 ```bash
 git clone https://github.com/patrick9kk/atomterm.git ~/atomterm
@@ -56,6 +64,7 @@ atomterm switch <variante>           troca a variante
 atomterm off                         desliga e restaura tudo
 atomterm status                      mostra o estado
 atomterm pip                         abre o painel de pulso animado
+atomterm anim on|off                 liga/desliga o wallpaper animado (na bateria fica estático)
 ```
 
 ## Como funciona
@@ -66,8 +75,9 @@ atomterm pip                         abre o painel de pulso animado
 | `bin/atomterm-pip` | Painel de pulso animado (Python, só biblioteca padrão) |
 | `share/atomterm.bash` | Prompt e animação de boot, carregados pelo `~/.bashrc` |
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
-| `build-wallpapers.sh`, `wallpaper/render.html` | Geram os wallpapers estáticos |
-| `wallpaper/nucleus.html`, `wallpaper/export-nucleus.sh` | Wallpaper animado e exportação de quadros |
+| `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e pausa na bateria |
+| `wallpaper/nucleus.html` | Wallpaper animado (núcleo em ASCII + malha de engenharia) |
+| `build-wallpapers.sh`, `wallpaper/export-nucleus.sh` | Exportam quadros estáticos do núcleo |
 | `preview/index.html` | Prévia interativa da área de trabalho, para validar o visual antes de aplicar |
 
 O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes em
@@ -76,6 +86,7 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 - `com.system76.CosmicBackground{,.Dark}/v1/{all,same-on-all}`
 - `com.system76.CosmicTerm/v1/{color_schemes_dark,syntax_theme_dark}`
 
+O wallpaper animado instala `~/.config/systemd/user/atomterm-bg.service`, que o `off` remove.
 No `~/.bashrc`, entra só um bloco marcado entre `# >>> atomterm >>>` e `# <<< atomterm <<<`,
 que o `off` remove.
 

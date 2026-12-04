@@ -5,6 +5,7 @@
 #   atomterm off                         desliga e restaura tudo
 #   atomterm status                      mostra o estado
 #   atomterm pip                         abre o painel de pulso animado
+#   atomterm anim on|off                 liga/desliga o wallpaper animado (na bateria fica estático)
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -25,6 +26,9 @@ MANAGED=(
   com.system76.CosmicTerm/v1/color_schemes_dark
   com.system76.CosmicTerm/v1/syntax_theme_dark
 )
+UNIT_DIR="$CONF/systemd/user"
+UNIT="$UNIT_DIR/atomterm-bg.service"
+ANIM_OFF="$CONF/atomterm/anim-off"
 BASHRC="$HOME/.bashrc"
 MARK_BEGIN="# >>> atomterm >>>"
 MARK_END="# <<< atomterm <<<"
@@ -118,6 +122,44 @@ bashrc_remove() {
   cat "$tmp" > "$BASHRC"; rm -f "$tmp"
 }
 
+anim_deps() {
+  python3 -c 'import gi; gi.require_version("GtkLayerShell", "0.1"); gi.require_version("WebKit2", "4.1")' 2>/dev/null
+}
+
+anim_start() {
+  [[ -f $ANIM_OFF ]] && return 0
+  if ! anim_deps; then
+    info "Wallpaper animado precisa de: sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1"
+    return 0
+  fi
+  mkdir -p "$UNIT_DIR"
+  cat > "$UNIT" <<UNITFILE
+[Unit]
+Description=ATOMTERM wallpaper animado (nucleo atomico)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 $ROOT/bin/atomterm-bg
+Restart=on-failure
+RestartSec=3
+Nice=10
+
+[Install]
+WantedBy=graphical-session.target
+UNITFILE
+  systemctl --user daemon-reload
+  systemctl --user enable --now atomterm-bg.service >/dev/null 2>&1
+  info "Wallpaper animado ATIVO (pausa sozinho na bateria)."
+}
+
+anim_stop() {
+  [[ -f $UNIT ]] || return 0
+  systemctl --user disable --now atomterm-bg.service >/dev/null 2>&1 || true
+  rm -f "$UNIT"
+  systemctl --user daemon-reload
+}
+
 apply() {
   local v=$1
   mkdir -p "$(dirname "$STATE")"
@@ -132,6 +174,7 @@ cmd_on() {
   valid "$v" || die "variante inválida: $v (use: ${VARIANTS[*]})"
   backup
   apply "$v"
+  anim_start
   info "Tema LIGADO · variante: $(scheme_name "$v")"
   info "Abra um novo terminal para ver o prompt e a animação de boot."
 }
@@ -146,6 +189,7 @@ cmd_switch() {
 
 cmd_off() {
   is_on || [[ -d $BACKUP ]] || { info "O tema já está desligado."; return 0; }
+  anim_stop
   restore
   bashrc_remove
   rm -f "$STATE"
@@ -157,6 +201,11 @@ cmd_status() {
   if is_on; then
     info "LIGADO · variante: $(scheme_name "$(<"$STATE")")"
     [[ -f $BACKUP/criado-em ]] && info "Backup original de: $(<"$BACKUP/criado-em")"
+    if systemctl --user is-active --quiet atomterm-bg.service 2>/dev/null; then
+      info "Wallpaper animado: ATIVO (pausa na bateria)"
+    else
+      info "Wallpaper animado: desligado"
+    fi
   else
     info "DESLIGADO"
   fi
@@ -168,5 +217,11 @@ case ${1:-help} in
   switch) cmd_switch "${2:-}" ;;
   status) cmd_status ;;
   pip)    exec python3 "$ROOT/bin/atomterm-pip" ;;
+  anim)
+    case ${2:-} in
+      on)  rm -f "$ANIM_OFF"; if is_on; then anim_start; else info "Ligue o tema primeiro: atomterm on"; fi ;;
+      off) mkdir -p "$(dirname "$ANIM_OFF")"; touch "$ANIM_OFF"; anim_stop; info "Wallpaper animado desligado (fica a imagem estática)." ;;
+      *)   die "use: atomterm anim on|off" ;;
+    esac ;;
   *)      sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

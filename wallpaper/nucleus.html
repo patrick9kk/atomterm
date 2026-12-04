@@ -2,12 +2,14 @@
 <!-- ATOMTERM · wallpaper animado: núcleo atômico feito só de letras e símbolos.
      Uso: nucleus.html?v=full|cherenkov|robco  (&still=1 congela um quadro para exportar PNG) -->
 <html lang="pt-BR"><head><meta charset="UTF-8"><title>ATOMTERM · núcleo</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;width:100%;height:100%}</style>
-</head><body><canvas id="c"></canvas>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;position:fixed;inset:0;width:100%;height:100%}</style>
+</head><body><canvas id="g"></canvas><canvas id="c"></canvas>
 <script>
 const q = new URLSearchParams(location.search);
 let V = q.get('v') || 'full';
 const STILL = q.has('still');
+const FPS = +q.get('fps') || 30;                    // o wallpaper do desktop usa 12
+const SCALE = +q.get('scale') || 1;                 // <1 desenha os caracteres em resolução menor (economiza CPU)
 
 /* ---------- paletas: cada lista é um gradiente escuro → claro ---------- */
 const PAL = {
@@ -53,8 +55,10 @@ let W, H, CW, CH, COLS, ROWS, zb, chars, colr, colg, colb;
 function resize() {
   const dpr = devicePixelRatio || 1;
   const fw = +q.get('w'), fh = +q.get('h');                 // tamanho fixo (exportação)
-  W = cv.width = fw || innerWidth * dpr; H = cv.height = fh || innerHeight * dpr;
-  CH = Math.max(8, Math.round(H / 115));         // ~115 linhas de caracteres em qualquer tela
+  const GW = fw || innerWidth * dpr, GH = fh || innerHeight * dpr;
+  const k = STILL ? 1 : SCALE;
+  W = cv.width = Math.round(GW * k); H = cv.height = Math.round(GH * k);
+  CH = Math.max(4, Math.round(H / 115));         // ~115 linhas de caracteres em qualquer tela
   CW = Math.round(CH * 0.6);
   COLS = Math.ceil(W / CW); ROWS = Math.ceil(H / CH);
   const n = COLS * ROWS;
@@ -62,13 +66,34 @@ function resize() {
   colr = new Uint8Array(n); colg = new Uint8Array(n); colb = new Uint8Array(n);
   ctx.font = `${CH}px 'Fira Mono','DejaVu Sans Mono',monospace`;
   ctx.textBaseline = 'top';
-  buildBlueprint();
+  buildMasks();
+  buildBlueprint(GW, GH);
 }
 
 /* ---------- malha azul de prancha de engenharia (pré-desenhada uma vez) ---------- */
 var grid;
-function buildBlueprint() {
-  grid = document.createElement('canvas'); grid.width = W; grid.height = H;
+
+/* ---------- máscaras dos símbolos: cada caractere vira um mapa de opacidade, feito uma vez ---------- */
+var masks = [], img = null, buf = null;
+function buildMasks() {
+  const c = document.createElement('canvas'); c.width = CW; c.height = CH;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.font = ctx.font; x.textBaseline = 'top'; x.fillStyle = '#fff';
+  const codes = [];
+  for (let i = 1; i < RAMP.length; i++) codes.push([i, RAMP[i]]);
+  for (let i = 0; i < 4; i++) codes.push([50 + i, '-\\|/'[i]]);
+  for (let i = 0; i < GLYPHS.length; i++) codes.push([100 + i, GLYPHS[i]]);
+  for (let i = 0; i < TRAIL.length; i++) codes.push([200 + i, TRAIL[i]]);
+  masks = new Array(256);
+  for (const [k, ch] of codes) {
+    x.clearRect(0, 0, CW, CH); x.fillText(ch, 0, 0);
+    const d = x.getImageData(0, 0, CW, CH).data, m = new Uint8Array(CW * CH);
+    for (let p = 0; p < m.length; p++) m[p] = d[p * 4 + 3];
+    masks[k] = m;
+  }
+}
+function buildBlueprint(W, H) {                      // camada fixa: desenhada só quando a tela muda
+  grid = document.getElementById('g'); grid.width = W; grid.height = H;
   const g = grid.getContext('2d'), B = '46,155,255';
   const cx = W / 2, cy = H / 2, S0 = Math.min(W, H) * 0.105, u = H / 1600;
   const minor = Math.round(H / 64), major = minor * 5;
@@ -152,7 +177,7 @@ function put(i, z, ch, c) {
 let last = 0;
 function frame(ms) {
   if (!STILL) requestAnimationFrame(frame);
-  if (!STILL && ms - last < 1000 / 30) return;     // limita a 30 fps
+  if (!STILL && ms - last < 1000 / FPS) return;    // limita os quadros por segundo
   last = ms;
   const t = STILL ? 4.2 : ms / 1000;
   const P = PAL[V] || PAL.full;
@@ -247,14 +272,32 @@ function frame(ms) {
 
   /* 4. desenha a grade de caracteres */
   const bg = P.bg;
-  ctx.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`; ctx.fillRect(0, 0, W, H);
-  ctx.drawImage(grid, 0, 0);
+  document.body.style.background = `rgb(${bg[0]},${bg[1]},${bg[2]})`;
+  if (STILL) {                                         // exportação: junta fundo + malha + caracteres
+    ctx.fillStyle = `rgb(${bg[0]},${bg[1]},${bg[2]})`; ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(grid, 0, 0, W, H);
+  } else {
+    ctx.clearRect(0, 0, W, H);                         // a malha fica na camada de baixo
+  }
+  // monta o quadro inteiro num buffer de pixels e envia de uma vez (bem mais leve que milhares de drawImage)
+  if (!img || img.width !== W || img.height !== H) { img = ctx.createImageData(W, H); buf = new Uint32Array(img.data.buffer); }
+  buf.fill(0);
   for (let i = 0; i < n; i++) {
-    const ch = chars[i];
-    if (!ch) continue;
-    const s = ch >= 200 ? TRAIL[ch - 200] : ch >= 100 ? GLYPHS[ch - 100] : ch >= 50 ? '-\\|/'[ch - 50] : RAMP[ch];
-    ctx.fillStyle = `rgb(${colr[i]},${colg[i]},${colb[i]})`;
-    ctx.fillText(s, (i % COLS) * CW, Math.floor(i / COLS) * CH);
+    const m = masks[chars[i]];
+    if (!m) continue;
+    const x0 = (i % COLS) * CW, y0 = ((i / COLS) | 0) * CH;
+    const col = (colb[i] << 16) | (colg[i] << 8) | colr[i];
+    const w = Math.min(CW, W - x0), h = Math.min(CH, H - y0);
+    for (let yy = 0; yy < h; yy++) {
+      const o = (y0 + yy) * W + x0, mo = yy * CW;
+      for (let xx = 0; xx < w; xx++) { const a = m[mo + xx]; if (a) buf[o + xx] = (a << 24) | col; }
+    }
+  }
+  if (STILL) {
+    const off = document.createElement('canvas'); off.width = W; off.height = H;
+    off.getContext('2d').putImageData(img, 0, 0); ctx.drawImage(off, 0, 0);
+  } else {
+    ctx.putImageData(img, 0, 0);
   }
   if (STILL) { const pre = document.createElement('pre'); pre.id = 'png'; pre.textContent = cv.toDataURL('image/png'); document.body.appendChild(pre); document.title = 'done'; }
 }

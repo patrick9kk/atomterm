@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""ATOMTERM BG — wallpaper animado para o COSMIC (Wayland).
+
+Abre uma camada "layer-shell" atrás das janelas em cada monitor e desenha
+wallpaper/nucleus.html nela. Na bateria a camada some e a página para de
+desenhar, deixando aparecer o wallpaper estático do COSMIC por baixo.
+
+Requer: sudo apt install gir1.2-gtklayershell-0.1 gir1.2-webkit2-4.1
+"""
+import os
+import sys
+from pathlib import Path
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+gi.require_version("GtkLayerShell", "0.1")
+gi.require_version("WebKit2", "4.1")
+from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, WebKit2  # noqa: E402
+
+try:                                   # opcional (python3-gi-cairo): deixa os cliques atravessarem
+    gi.require_foreign("cairo")
+    import cairo
+    HAVE_CAIRO = True
+except (ImportError, KeyError):
+    HAVE_CAIRO = False
+
+ROOT = Path(__file__).resolve().parent.parent
+PAGE = ROOT / "wallpaper" / "nucleus.html"
+CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
+STATE = CONF / "state"
+POLL_SECONDS = 3
+
+
+def on_ac_power() -> bool:
+    """True se estiver na tomada (ou se o computador não tiver bateria)."""
+    mains = [p for p in Path("/sys/class/power_supply").glob("*") if (p / "type").exists()
+             and (p / "type").read_text().strip() == "Mains"]
+    if not mains:
+        return True
+    return any((p / "online").read_text().strip() == "1" for p in mains if (p / "online").exists())
+
+
+def variant() -> str:
+    try:
+        return STATE.read_text().strip() or "full"
+    except OSError:
+        return "full"
+
+
+class Background:
+    def __init__(self):
+        self.display = Gdk.Display.get_default()
+        self.windows = []
+        self.ac = on_ac_power()
+        self.variant = variant()
+        self.build()
+        self.display.connect("monitor-added", lambda *_: self.rebuild())
+        self.display.connect("monitor-removed", lambda *_: self.rebuild())
+        GLib.timeout_add_seconds(POLL_SECONDS, self.poll)
+
+    def url(self) -> str:
+        return f"{PAGE.as_uri()}?v={self.variant}&fps=12&scale=0.5"
+
+    def build(self):
+        for i in range(self.display.get_n_monitors()):
+            mon = self.display.get_monitor(i)
+            win = Gtk.Window()
+            GtkLayerShell.init_for_window(win)
+            GtkLayerShell.set_namespace(win, "atomterm-bg")
+            GtkLayerShell.set_layer(win, GtkLayerShell.Layer.BOTTOM)   # acima do wallpaper, abaixo das janelas
+            GtkLayerShell.set_monitor(win, mon)
+            for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                         GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+                GtkLayerShell.set_anchor(win, edge, True)
+            GtkLayerShell.set_exclusive_zone(win, -1)                  # ignora o espaço do painel
+            GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+            win.set_accept_focus(False)
+
+            view = WebKit2.WebView()
+            view.set_background_color(Gdk.RGBA(0, 0, 0, 1))
+            s = view.get_settings()
+            s.set_enable_write_console_messages_to_stdout(False)
+            s.set_enable_webgl(False)
+            s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
+            view.connect("context-menu", lambda *_: True)             # sem menu de botão direito
+            win.add(view)
+            if HAVE_CAIRO:                                             # cliques passam direto
+                win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
+            self.windows.append((win, view))
+        self.apply()
+
+    def rebuild(self):
+        for win, _ in self.windows:
+            win.destroy()
+        self.windows = []
+        GLib.timeout_add(500, lambda: (self.build(), False)[1])
+
+    def apply(self):
+        for win, view in self.windows:
+            if self.ac:
+                view.load_uri(self.url())
+                win.show_all()
+            else:
+                view.load_uri("about:blank")     # para de desenhar: zero CPU na bateria
+                win.hide()
+
+    def poll(self):
+        ac, v = on_ac_power(), variant()
+        if ac != self.ac or v != self.variant:
+            self.ac, self.variant = ac, v
+            print(f"atomterm-bg: {'tomada → animação ligada' if ac else 'bateria → imagem estática'} (variante {v})", flush=True)
+            self.apply()
+        return True
+
+
+def main():
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        sys.exit("atomterm-bg: precisa de uma sessão Wayland.")
+    if not GtkLayerShell.is_supported():
+        sys.exit("atomterm-bg: o compositor não suporta layer-shell.")
+    Background()
+    Gtk.main()
+
+
+if __name__ == "__main__":
+    main()

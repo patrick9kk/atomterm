@@ -6,3 +6,9 @@ com.system76.CosmicPanel.Dock/v1/margin	0
 com.system76.CosmicAppletTime/v1/show_date_in_top_panel	true
 com.system76.CosmicAppletBattery/v1/show_percentage	true
 com.system76.CosmicWorkspaces/v1/show_workspace_number	true
+com.system76.CosmicEdit/v1/font_name	"Fira Mono"
+com.system76.CosmicEdit/v1/syntax_theme_dark	"DarkNeon"
+com.system76.CosmicEdit/v1/highlight_current_line	true
+com.system76.CosmicEdit/v1/line_numbers	true
+com.system76.CosmicTerm/v1/font_name	"Fira Mono"
+com.system76.CosmicTerm/v1/use_bright_bold	true

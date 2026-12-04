@@ -43,7 +43,9 @@ e o brilho azul da **radiação Cherenkov**.
   verde-fósforo, com destaques em azul Cherenkov. `atomterm font sans` volta à fonte normal do sistema.
   Avisos em âmbar de verdade (#FFB000), linha de foco fina (2 px), janelas mais juntas (4 px), sombra de
   diálogo no tom do fundo, dock menor e colado à borda (um "trilho" de console), data no relógio do
-  painel, porcentagem da bateria e número das áreas de trabalho. As chaves de painel e applets ficam em
+  painel, porcentagem da bateria e número das áreas de trabalho. O Editor e o Terminal usam Fira Mono; o
+  Editor ganha números de linha, linha atual destacada e o realce neon (DarkNeon), já que ele só aceita
+  temas de sintaxe embutidos. As chaves de painel, applets e apps ficam em
   `share/cosmic-shell.tsv` e voltam ao original no `off`.
 - **Tema da interface do COSMIC (fase 2):** painel, dock, janelas, botões e apps COSMIC nas cores
   da variante, com cantos retos de terminal e borda azul (ou verde) na janela ativa. Gerado por

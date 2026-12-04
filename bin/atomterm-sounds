@@ -282,6 +282,11 @@ def generate(out):
 def play(name):
     if (CONF / "sounds-off").exists():
         return
+    try:                                             # variante Sóbria: sem sons do ATOMTERM
+        if (CONF / "state").read_text().strip() == "sobria":
+            return
+    except OSError:
+        pass
     f = THEME / "stereo" / f"{name}.wav"
     if not f.exists():
         return

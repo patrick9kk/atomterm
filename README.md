@@ -15,6 +15,7 @@ e o brilho azul da **radiação Cherenkov**.
 | **Completa** (padrão) | `atomterm on full` | texto branco-gelo, interface azul Cherenkov, destaques verdes, avisos em âmbar |
 | **Cherenkov** | `atomterm switch cherenkov` | só azul, com o brilho do reator |
 | **RobCo** | `atomterm switch robco` | só verde fósforo |
+| **Sóbria** (trabalho) | `atomterm switch sobria` | grafite e azul-aço, fonte e ícones normais do sistema, cantos levemente arredondados, sem sons nem banner no terminal; o núcleo animado continua, em cinza e azul discretos |
 
 ## O que está pronto
 

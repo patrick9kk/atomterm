@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ATOMTERM — liga/desliga o tema retrô-nuclear no Pop!_OS (COSMIC).
-#   atomterm on [full|cherenkov|robco]   liga (faz backup na primeira vez)
+#   atomterm on [full|cherenkov|robco|sobria]   liga (faz backup na primeira vez)
 #   atomterm switch <variante>           troca a variante
 #   atomterm off                         desliga e restaura tudo
 #   atomterm status                      mostra o estado
@@ -24,7 +24,7 @@ DATA="${XDG_DATA_HOME:-$HOME/.local/share}/atomterm"
 STATE="$CONF/atomterm/state"
 BACKUP="$DATA/backup"
 COSMIC="$CONF/cosmic"
-VARIANTS=(full cherenkov robco)
+VARIANTS=(full cherenkov robco sobria)
 
 # Arquivos do COSMIC que o tema altera (todos são salvos antes e restaurados no off)
 MANAGED=(
@@ -67,7 +67,7 @@ is_on() { [[ -f $STATE ]]; }
 valid() { local v; for v in "${VARIANTS[@]}"; do [[ $v == "$1" ]] && return 0; done; return 1; }
 
 scheme_name() {
-  case $1 in full) echo "ATOMTERM Completa" ;; cherenkov) echo "ATOMTERM Cherenkov" ;; robco) echo "ATOMTERM RobCo" ;; esac
+  case $1 in full) echo "ATOMTERM Completa" ;; cherenkov) echo "ATOMTERM Cherenkov" ;; robco) echo "ATOMTERM RobCo" ;; sobria) echo "ATOMTERM Sóbria" ;; esac
 }
 
 backup() {
@@ -115,7 +115,8 @@ write_cfg() {   # atômico: o COSMIC observa a pasta e não pode ler um arquivo 
 
 apply_wallpaper() {
   local img="$DATA/wallpapers/atomterm-$1.png"
-  [[ -f $img ]] || { info "Gerando wallpapers..."; "$ROOT/build-wallpapers.sh"; }
+  [[ -f $img ]] || { info "Gerando wallpaper..."; "$ROOT/wallpaper/export-nucleus.sh" "$1" "$img" 2560 1600 >/dev/null ||
+                     python3 "$ROOT/bin/atomterm-plainwall" "$img"; }   # sem Chrome: fundo liso
   local cfg
   cfg="$(cat <<EOF
 (
@@ -252,6 +253,14 @@ THEMES="$DATA/themes"
 
 apply_icons_cursors() {
   local v=$1
+  if [[ $v == sobria ]]; then   # discreta: ícones e cursor normais do sistema (o backup fica para o off)
+    rm -f "$ICONS_HOME/atomterm-icons" "$ICONS_HOME/atomterm-cursors"
+    [[ -f $BACKUP/cursor-theme ]] || return 0
+    restore_gs org.gnome.desktop.interface cursor-theme "$BACKUP/cursor-theme" || true
+    if [[ -f $BACKUP/default-index.theme ]]; then cp -a "$BACKUP/default-index.theme" "$ICONS_HOME/default/index.theme"
+    else rm -f "$ICONS_HOME/default/index.theme"; fi
+    return 0
+  fi
   mkdir -p "$THEMES" "$ICONS_HOME/default"
   python3 "$ROOT/bin/atomterm-icons" "$v" "$THEMES/icons-$v" >/dev/null
   python3 "$ROOT/bin/atomterm-cursors" "$v" "$THEMES/cursors-$v" >/dev/null
@@ -307,7 +316,7 @@ apply_sounds() {
   if [[ ! -e $BACKUP/sound-theme ]]; then   # guarda o tema de sons original uma única vez
     gsettings get org.gnome.desktop.sound theme-name 2>/dev/null > "$BACKUP/sound-theme" || echo "'freedesktop'" > "$BACKUP/sound-theme"
   fi
-  if [[ -f $SOUNDS_OFF ]]; then
+  if [[ -f $SOUNDS_OFF || $(cat "$STATE" 2>/dev/null) == sobria ]]; then   # Sóbria: sons normais do sistema
     gsettings set org.gnome.desktop.sound theme-name "$(tr -d "'" < "$BACKUP/sound-theme")" 2>/dev/null || true
   else
     gsettings set org.gnome.desktop.sound theme-name atomterm 2>/dev/null || true
@@ -354,6 +363,7 @@ P = {   # moldura, barra, aba ativa/texto, texto inativo, destaque, fundo da nov
     "full":      ((2, 10, 16), (12, 20, 26), (61, 255, 122), (120, 170, 150), (46, 155, 255), (2, 10, 16)),
     "cherenkov": ((2, 8, 20), (10, 18, 32), (127, 212, 255), (110, 150, 180), (46, 155, 255), (2, 8, 20)),
     "robco":     ((2, 10, 4), (10, 22, 12), (61, 255, 122), (110, 170, 120), (51, 204, 102), (2, 10, 4)),
+    "sobria":    ((26, 29, 34), (34, 39, 46), (230, 234, 238), (150, 160, 172), (94, 141, 190), (20, 23, 28)),
 }[v]
 frame, bar, text, dim, accent, ntp = P
 m = {"manifest_version": 3, "name": f"ATOMTERM ({v})", "version": "1.0",
@@ -402,6 +412,7 @@ apply_firefox() {
   case $1 in
     cherenkov) bg="#020814" bar="#0A1220" fg="#CCEEFF" dim="#6E96B4" ac="#2E9BFF" ;;
     robco)     bg="#020A04" bar="#0A160C" fg="#B6FFC8" dim="#6EAA78" ac="#33CC66" ;;
+    sobria)    bg="#1A1D22" bar="#22272E" fg="#E6EAEE" dim="#96A0AC" ac="#5E8DBE" ;;
     *)         bg="#020A10" bar="#0C141A" fg="#B6F5C8" dim="#78AA96" ac="#2E9BFF" ;;
   esac
   cat > "$css" <<CSS
@@ -471,9 +482,10 @@ apply_kbd() {
   case $1 in
     cherenkov) z=(1a5cff 2e9bff 2e9bff 1a5cff) ;;
     robco)     z=(1f9e52 3dff7a 3dff7a 1f9e52) ;;
+    sobria)    z=(5e8dbe 5e8dbe 5e8dbe 5e8dbe) ;;      # azul-aço uniforme
     *)         z=(2e9bff 3dff7a 3dff7a 2e9bff) ;;      # interface azul nas pontas, fósforo no meio
   esac
-  kbd_run kb-static 100 "${z[@]}" || info "Não consegui mudar a cor do teclado (predator-helper/pkexec)."
+  kbd_run kb-static "$([[ $1 == sobria ]] && echo 40 || echo 100)" "${z[@]}" || info "Não consegui mudar a cor do teclado (predator-helper/pkexec)."
 }
 
 restore_kbd() {   # antes do restore(), que apaga o backup
@@ -505,7 +517,9 @@ PLY_THEMES=/usr/share/plymouth/themes
 PLY_SCRIPT_SO=/usr/lib/x86_64-linux-gnu/plymouth/script.so
 BOOT_BAK=/var/backups/atomterm/boot
 
-boot_variant() { local v=${1:-}; [[ -n $v ]] || v="$(cat "$STATE" 2>/dev/null || echo full)"; valid "$v" || die "variante inválida: $v"; echo "$v"; }
+boot_variant() { local v=${1:-}; [[ -n $v ]] || v="$(cat "$STATE" 2>/dev/null || echo full)"; valid "$v" || die "variante inválida: $v"
+  [[ $v == sobria ]] && v=cherenkov   # a Sóbria não tem tela de boot própria: usa a azul, a mais discreta
+  echo "$v"; }
 
 boot_build() {
   local v; v="$(boot_variant "${1:-}")"

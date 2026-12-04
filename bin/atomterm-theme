@@ -9,7 +9,7 @@ também v1 para versões antigas do COSMIC) e recolore cada cor:
   · verde/amarelo/vermelho de status          → mantidos
 Também deixa os cantos mais retos (visual de terminal) e pinta a borda da janela ativa.
 
-Uso: atomterm-theme <full|cherenkov|robco> <pasta ~/.config/cosmic>
+Uso: atomterm-theme <full|cherenkov|robco|sobria> <pasta ~/.config/cosmic>
 """
 import colorsys
 import os
@@ -24,6 +24,7 @@ SRC2_BUILDER = SYS / "com.system76.CosmicTheme.Dark.Builder" / "v2"
 ICON_THEME = "atomterm-icons"
 CONF = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "atomterm"
 MONO_UI = not (CONF / "font-sans").exists()      # atomterm font sans: mantém a fonte normal do sistema
+PLAIN = {"sobria"}                               # variantes discretas: fonte e ícones normais do sistema
 
 
 def ui_font():
@@ -45,18 +46,19 @@ def font_ron(family):
 ICONS_OK = (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "icons" / ICON_THEME / "index.theme").exists()   # só usa se instalado
 FROSTED = ("frosted_windows", "frosted_panel", "frosted_applets", "frosted_system_interface",
            "frosted_maximized_apps")
-NEUTRAL_TINT = {"full": (0.118, 0.227, 0.353), "cherenkov": (0.118, 0.227, 0.353), "robco": (0.118, 0.290, 0.165)}
+NEUTRAL_TINT = {"sobria": (0.150, 0.180, 0.220), "full": (0.118, 0.227, 0.353), "cherenkov": (0.118, 0.227, 0.353), "robco": (0.118, 0.290, 0.165)}
 
 VARIANTS = {   # escuro da rampa, claro da rampa (texto), destaque
     "full":      ((0.008, 0.040, 0.063), (0.902, 0.933, 0.949), (0.180, 0.608, 1.000)),   # texto branco-gelo #E6EEF2: o mais legível no fundo escuro
     "cherenkov": ((0.008, 0.031, 0.078), (0.800, 0.930, 1.000), (0.180, 0.608, 1.000)),
     "robco":     ((0.008, 0.040, 0.016), (0.714, 1.000, 0.784), (0.200, 1.000, 0.400)),
+    "sobria":    ((0.078, 0.090, 0.110), (0.902, 0.918, 0.933), (0.369, 0.553, 0.745)),   # grafite, texto claro, azul-aço
 }
 DEFAULT_ACCENT_HUE = colorsys.rgb_to_hsv(0.388, 0.816, 0.875)[0]   # ciano do COSMIC
 DEFAULT_ACCENT_V = 0.875
 AMBER = (1.0, 0.690, 0.0)                              # #FFB000: avisos em todas as variantes
 AMBER_HUE = colorsys.rgb_to_hsv(*AMBER)[0]
-TEXT_TINT = {"full": (0.902, 0.933, 0.949), "cherenkov": (0.624, 0.847, 1.0), "robco": (0.239, 1.0, 0.478)}
+TEXT_TINT = {"sobria": (0.902, 0.918, 0.933), "full": (0.902, 0.933, 0.949), "cherenkov": (0.624, 0.847, 1.0), "robco": (0.239, 1.0, 0.478)}
 SHELL = {"gaps": "(0, 4)", "active_hint": "2", "shade": '"#020A10A0"'}   # linha de foco fina, janelas mais juntas
 
 RADII = """(
@@ -66,6 +68,15 @@ RADII = """(
     radius_m: (4.0, 4.0, 4.0, 4.0),
     radius_l: (4.0, 4.0, 4.0, 4.0),
     radius_xl: (6.0, 6.0, 6.0, 6.0),
+)"""
+
+RADII_PLAIN = """(
+    radius_0: (0.0, 0.0, 0.0, 0.0),
+    radius_xs: (4.0, 4.0, 4.0, 4.0),
+    radius_s: (6.0, 6.0, 6.0, 6.0),
+    radius_m: (8.0, 8.0, 8.0, 8.0),
+    radius_l: (8.0, 8.0, 8.0, 8.0),
+    radius_xl: (10.0, 10.0, 10.0, 10.0),
 )"""
 
 HEX = re.compile(r"#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})")
@@ -115,20 +126,22 @@ def hexc(c):
 
 def write_v2(cosmic, v, dark, light, accent):
     """Tema v2 (o que o COSMIC 1.x realmente lê) + Builder v2 (base do app Configurações)."""
-    fam = ui_font() if MONO_UI else None
+    fam = ui_font() if MONO_UI and v not in PLAIN else None
+    radii = RADII_PLAIN if v in PLAIN else RADII
+    icons = ICONS_OK and v not in PLAIN
     out = cosmic / "com.system76.CosmicTheme.Dark" / "v2"
     out.mkdir(parents=True, exist_ok=True)
     for f in SRC2.iterdir():
         text = f.read_text()
         if f.name == "corner_radii":
-            text = RADII
+            text = radii
         elif f.name == "window_hint":
             text = srgb(accent)                       # v2: window_hint é Rgb em struct, não hex
         elif f.name == "name":
             text = f'"atomterm-{v}"'
         elif f.name in FROSTED:
             text = "false"                            # sólido, sem desfoque: visual de terminal
-        elif f.name == "icon_theme" and ICONS_OK:
+        elif f.name == "icon_theme" and icons:
             text = f'"{ICON_THEME}"'                  # pastas e lugares recoloridos (atomterm-icons)
         elif f.name in ("font", "mono_font") and fam:
             text = font_ron(fam)                      # interface em fonte de terminal
@@ -144,12 +157,12 @@ def write_v2(cosmic, v, dark, light, accent):
     b.mkdir(parents=True, exist_ok=True)
     bg = recolor((0.10588235,) * 3, dark, light, accent)
     over = {"accent": f'Some("{hexc(accent)}")', "bg_color": f'Some("{hexc(bg)}")',
-            "window_hint": srgb(accent), "corner_radii": RADII,
+            "window_hint": srgb(accent), "corner_radii": radii,
             "neutral_tint": f'Some("{hexc(NEUTRAL_TINT[v])}")',
             "warning": f'Some("{hexc(AMBER)}")', "text_tint": f'Some("{hexc(TEXT_TINT[v])}")',
             "gaps": SHELL["gaps"], "active_hint": SHELL["active_hint"]}
     for f in SRC2_BUILDER.iterdir():
-        if f.name == "icon_theme" and ICONS_OK:
+        if f.name == "icon_theme" and icons:
             text = f'"{ICON_THEME}"'
         elif f.name in ("font", "mono_font") and fam:
             text = font_ron(fam)

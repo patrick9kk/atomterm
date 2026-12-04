@@ -18,8 +18,8 @@ from pathlib import Path
 
 BIN = Path(__file__).resolve().parent
 PREFIX = "com.system76.CosmicThemeBundle.atomterm-"
-VARIANTS = ("full", "cherenkov", "robco")
-NAMES = {"full": "ATOMTERM Completa", "cherenkov": "ATOMTERM Cherenkov", "robco": "ATOMTERM RobCo"}
+VARIANTS = ("full", "cherenkov", "robco", "sobria")
+NAMES = {"full": "ATOMTERM Completa", "cherenkov": "ATOMTERM Cherenkov", "robco": "ATOMTERM RobCo", "sobria": "ATOMTERM Sóbria"}
 PARTS = ("Package", "Theme", "Builder", "Background")
 
 

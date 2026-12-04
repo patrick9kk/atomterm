@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """ATOMTERM VSCODE — extensão de tema de cores do VS Code gerada por código.
 
-Três temas escuros com as mesmas paletas do terminal (share/term-schemes.ron):
-"ATOMTERM Completa", "ATOMTERM Cherenkov" e "ATOMTERM RobCo". Só biblioteca padrão.
+Quatro temas escuros com as mesmas paletas do terminal (share/term-schemes.ron):
+"ATOMTERM Completa", "ATOMTERM Cherenkov", "ATOMTERM RobCo" e "ATOMTERM Sóbria" (discreta, para o
+trabalho: grafite neutro e um só destaque azul-aço). Só biblioteca padrão.
 
   atomterm-vscode build <pasta>                      gera <pasta>/atomterm-theme.vsix e a extensão
                                                      desempacotada em <pasta>/atomterm-theme/
-  atomterm-vscode theme-name <full|cherenkov|robco>  imprime o rótulo do tema
+  atomterm-vscode theme-name <full|cherenkov|robco|sobria>  imprime o rótulo do tema
   atomterm-vscode set <variante> <settings.json> <backup>
         grava workbench.colorTheme (atômico, preserva as outras chaves). Guarda o valor anterior
         em <backup> (ou AUSENTE) só se <backup> ainda não existir. Se o settings.json não for JSON
@@ -34,8 +35,10 @@ VERSION = "1.0.0"
 EXT_ID = f"{PUBLISHER}.{NAME}"
 KEY = "workbench.colorTheme"
 ABSENT = "AUSENTE"
-LABELS = {"full": "ATOMTERM Completa", "cherenkov": "ATOMTERM Cherenkov", "robco": "ATOMTERM RobCo"}
-FILES = {"full": "atomterm-completa", "cherenkov": "atomterm-cherenkov", "robco": "atomterm-robco"}
+LABELS = {"full": "ATOMTERM Completa", "cherenkov": "ATOMTERM Cherenkov", "robco": "ATOMTERM RobCo",
+          "sobria": "ATOMTERM Sóbria"}
+FILES = {"full": "atomterm-completa", "cherenkov": "atomterm-cherenkov", "robco": "atomterm-robco",
+         "sobria": "atomterm-sobria"}
 ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"]
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
 
@@ -81,9 +84,23 @@ PALETTES = {
         regex="#9CFF5A", escape="#E6FFEC", deco="#9CFF5A", self="#5AFF9C",
         md_head="#3DFF7A", md_link="#5AFF9C", md_code="#C8FF9C", json_key="#7DFF9E",
     ),
+    "sobria": dict(   # discreta, para o trabalho: grafite neutro, um só destaque azul-aço, sem neon
+        bg="#22272E", side="#1E2228", deep="#1A1D22", line="#2A3038", widget="#2B3139",
+        input="#1E2228", border="#3A424C",
+        fg="#E6EAEE", dim="#AAB4BE", mute="#7A8591", bright="#F5F7F9",
+        accent="#5E8DBE", accent_hi="#86AAD2", accent_dim="#3E5F82", hl="#86AAD2", find="#D9A55B",
+        warn="#D9A55B", err="#E0716C", info="#7FA7C9", ok="#88B08F",
+        add="#88B08F", mod="#86AAD2", dele="#E0716C", untracked="#A3C2A8",
+        comment="#848F9B", kw="#8FB2D9", storage="#8FB2D9", string="#AFC6A3", number="#D7B48A",
+        const="#D7B48A", func="#C7B5E0", type="#DFC38F", var="#E6EAEE", param="#D2D9E0",
+        prop="#A3C3D6", tag="#8FB2D9", attr="#A3C3D6", op="#AAB4BE", punct="#98A3AE",
+        regex="#D5A0A0", escape="#D7B48A", deco="#D7B48A", self="#A3C3D6",
+        md_head="#8FB2D9", md_link="#86AAD2", md_code="#AFC6A3", json_key="#A3C3D6",
+    ),
 }
 
-# Cópia manual do term-schemes.ron, usada só se o arquivo não puder ser lido/parseado.
+# Cópia manual do term-schemes.ron, usada se o arquivo não puder ser lido/parseado ou se faltar
+# alguma variante nele (ex.: o RON ainda sem a "ATOMTERM Sóbria").
 FALLBACK_TERM = {
     "full": dict(fg="#3DFF7A", bg="#020A10", cursor="#E6F8FF",
                  normal=["#0A1A20", "#FF5A5A", "#3DFF7A", "#FFB000", "#2E9BFF", "#B48CFF", "#6FD3FF", "#CFEFFF"],
@@ -94,6 +111,9 @@ FALLBACK_TERM = {
     "robco": dict(fg="#33FF66", bg="#020A04", cursor="#B6FFC8",
                   normal=["#062010", "#FFB000", "#33FF66", "#9CFF5A", "#22CC55", "#66FF99", "#5AFF9C", "#B6FFC8"],
                   bright=["#1E5A30", "#FFD060", "#7DFF9E", "#C8FF9C", "#55E07F", "#99FFBB", "#9CFFC0", "#E6FFEC"]),
+    "sobria": dict(fg="#D8DEE4", bg="#22272E", cursor="#86AAD2",
+                   normal=["#2D333B", "#E0716C", "#88B08F", "#D9A55B", "#5E8DBE", "#B392C8", "#6FA9B3", "#C5CDD5"],
+                   bright=["#5C6670", "#EE918C", "#A3C2A8", "#E8BE7E", "#86AAD2", "#CAA9DC", "#8EC2CA", "#F0F3F6"]),
 }
 
 
@@ -113,8 +133,8 @@ def term_palettes():
             normal, bright = sect("normal"), sect("bright")
             out[by_label[name]] = dict(fg=get("foreground"), bg=get("background"), cursor=get("cursor"),
                                        normal=[normal[c] for c in ANSI], bright=[bright[c] for c in ANSI])
-        if set(out) == set(LABELS):
-            return out
+        # Variantes ausentes no RON caem na cópia manual; as presentes vêm do RON.
+        return {v: out.get(v, FALLBACK_TERM[v]) for v in LABELS}
     except (OSError, AttributeError, KeyError):
         pass
     return FALLBACK_TERM
@@ -451,7 +471,7 @@ def theme(variant):
 PACKAGE = {
     "name": NAME,
     "displayName": "ATOMTERM",
-    "description": "Temas retrô-nucleares da NUCLEUS INDUSTRIES: fósforo verde, brilho Cherenkov e âmbar.",
+    "description": "Temas retrô-nucleares da NUCLEUS INDUSTRIES: fósforo verde, brilho Cherenkov e âmbar, mais uma variante sóbria para o trabalho.",
     "version": VERSION,
     "publisher": PUBLISHER,
     "license": "MIT",
@@ -471,6 +491,7 @@ Temas de cores retrô-nucleares da NUCLEUS INDUSTRIES, gerados pelo projeto ATOM
 - **ATOMTERM Completa** — texto verde-fósforo, interface azul Cherenkov, avisos em âmbar.
 - **ATOMTERM Cherenkov** — só azuis, com o brilho do reator.
 - **ATOMTERM RobCo** — só verde fósforo.
+- **ATOMTERM Sóbria** — discreta, para o trabalho: grafite neutro, texto claro e um só destaque azul-aço.
 
 Dica: `"editor.cursorStyle": "block"` completa o visual de terminal.
 """

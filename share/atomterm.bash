@@ -10,6 +10,7 @@ _AT_VARIANT=full
 case $_AT_VARIANT in
   cherenkov) _at_c=(143 220 255  46 155 255  230 248 255  255  90 122   58 134 212) ;;
   robco)     _at_c=( 51 255 102  51 255 102  182 255 200  255 176   0   26 156  64) ;;
+  sobria)    _at_c=(143 191 138  94 141 190  230 234 238  217 165  91  110 120 132) ;;   # discreta
   *)         _at_c=( 61 255 122  46 155 255  255 255 255  255 176   0   31 158  82) ;;
 esac
 _at_rgb() { printf '\e[38;2;%s;%s;%sm' "${_at_c[$1]}" "${_at_c[$1+1]}" "${_at_c[$1+2]}"; }
@@ -127,7 +128,7 @@ _at_banner() {
   printf '\n%sDIGITE %satomterm pip%s PARA ABRIR O PAINEL DE PULSO.%s\n\n' "$_AT_DM" "$_AT_HI" "$_AT_DM" "$_AT_R"
 }
 
-if [[ -t 1 && -z $ATOMTERM_BANNER && -z $ATOMTERM_QUIET && $TERM != dumb && -z $TERM_PROGRAM ]]; then
+if [[ $_AT_VARIANT != sobria && -t 1 && -z $ATOMTERM_BANNER && -z $ATOMTERM_QUIET && $TERM != dumb && -z $TERM_PROGRAM ]]; then
   export ATOMTERM_BANNER=1
   _at_snd="${XDG_DATA_HOME:-$HOME/.local/share}/sounds/atomterm/stereo/atomterm-boot.wav"
   _at_mark="${XDG_RUNTIME_DIR:-/tmp}/atomterm-boot-sound"

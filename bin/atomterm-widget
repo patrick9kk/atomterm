@@ -6,7 +6,7 @@ num quadro de terminal de fósforo. Feito só com GTK + CSS (sem cairo): barras 
 gráfico com ▁▂▃▅▇ e brilho por text-shadow.
 
 Normalmente roda dentro do atomterm-bg (sobreposto ao wallpaper). Para testar sozinho:
-  atomterm-widget --preview [full|cherenkov|robco]
+  atomterm-widget --preview [full|cherenkov|robco|sobria]
 """
 import os
 import socket
@@ -23,6 +23,7 @@ PALETTES = {   # texto, interface, destaque, alerta, apagado, fundo (r,g,b)
     "full":      ("#3DFF7A", "#2E9BFF", "#E6F8FF", "#FFB000", "#1D4A6E", (2, 10, 16)),
     "cherenkov": ("#7FD4FF", "#2E9BFF", "#E6F8FF", "#FFB000", "#163A5C", (2, 8, 20)),
     "robco":     ("#3DFF7A", "#33CC66", "#CCFFDD", "#FFB000", "#1A4A26", (2, 10, 4)),
+    "sobria":    ("#D8DEE4", "#5E8DBE", "#F2F4F6", "#D9A55B", "#3A424C", (26, 29, 34)),
 }
 BAR = 20                      # segmentos de cada barra
 SPARK = "▁▂▃▄▅▆▇█"

@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""ATOMTERM PLAINWALL — wallpaper estático da variante Sóbria (sem dependências).
+
+Grafite escuro com um degradê suave e uma grade de prancheta quase invisível: discreto
+para o trabalho, mas ainda da família ATOMTERM.
+
+Uso: atomterm-plainwall <saida.png> [largura altura]
+"""
+import struct
+import sys
+import zlib
+
+TOP = (0x1A, 0x1F, 0x25)        # grafite azulado
+BOTTOM = (0x0F, 0x12, 0x16)
+GRID = 6                         # quanto a linha da grade clareia (em 0–255)
+STEP = 80                        # espaçamento da grade em px
+MAJOR = 5                        # a cada 5 linhas, uma um pouco mais visível
+
+
+def png(path, w, h, rows):
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+    raw = b"".join(b"\x00" + r for r in rows)
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        f.write(chunk(b"IDAT", zlib.compress(raw, 6)))
+        f.write(chunk(b"IEND", b""))
+
+
+def main():
+    if len(sys.argv) not in (2, 4):
+        sys.exit(__doc__)
+    out = sys.argv[1]
+    w, h = (int(sys.argv[2]), int(sys.argv[3])) if len(sys.argv) == 4 else (2560, 1600)
+    cx, cy = w // 2, h // 2
+    rows = []
+    for y in range(h):
+        t = y / (h - 1)
+        base = [round(a + (b - a) * t) for a, b in zip(TOP, BOTTOM)]
+        row = bytearray(bytes(base) * w)
+        on_line = (y - cy) % STEP == 0
+        if on_line:
+            k = GRID * (2 if ((y - cy) // STEP) % MAJOR == 0 else 1)
+            row = bytearray(bytes(min(255, c + k) for c in base) * w)
+        else:
+            for x in range((cx % STEP), w, STEP):
+                k = GRID * (2 if ((x - cx) // STEP) % MAJOR == 0 else 1)
+                row[x * 3:x * 3 + 3] = bytes(min(255, c + k) for c in base)
+        rows.append(bytes(row))
+    png(out, w, h, rows)
+
+
+if __name__ == "__main__":
+    main()

@@ -42,16 +42,16 @@ HEX = re.compile(r"^#[0-9A-Fa-f]{6}([0-9A-Fa-f]{2})?$")
 # ------------------------------------------------------------------ paletas
 # Papéis de cor de cada variante. As cores ANSI do terminal vêm do term-schemes.ron.
 PALETTES = {
-    "full": dict(   # fundo de reator, interface azul Cherenkov, texto verde-fósforo, avisos âmbar
+    "full": dict(   # fundo de reator, interface azul Cherenkov, texto quase branco, avisos âmbar
         bg="#020A10", side="#03111A", deep="#01060A", line="#071A26", widget="#061722",
         input="#04131D", border="#0F3550",
-        fg="#B6F5C8", dim="#7FB592", mute="#3F7A5A", bright="#E6F8FF",
+        fg="#E3ECEF", dim="#9DB2BD", mute="#5A7484", bright="#F4FAFC", term_fg="#E3ECEF",
         accent="#2E9BFF", accent_hi="#6FB8FF", accent_dim="#1D5F9E", hl="#3DFF7A", find="#FFB000",
         warn="#FFB000", err="#FF5A5A", info="#6FD3FF", ok="#3DFF7A",
         add="#3DFF7A", mod="#6FB8FF", dele="#FF5A5A", untracked="#8DFFB0",
-        comment="#5E8C72", kw="#4FAEFF", storage="#6FB8FF", string="#FFC24D", number="#D0B0FF",
-        const="#B48CFF", func="#3DFF7A", type="#6FD3FF", var="#B6F5C8", param="#CFEFFF",
-        prop="#8DFFB0", tag="#2E9BFF", attr="#8DFFB0", op="#6FB8FF", punct="#7FA894",
+        comment="#6A8594", kw="#4FAEFF", storage="#6FB8FF", string="#FFC24D", number="#D0B0FF",
+        const="#B48CFF", func="#3DFF7A", type="#6FD3FF", var="#E3ECEF", param="#CFEFFF",
+        prop="#8DFFB0", tag="#2E9BFF", attr="#8DFFB0", op="#6FB8FF", punct="#A3B4BD",
         regex="#FF8A8A", escape="#FFD060", deco="#FFB000", self="#6FD3FF",
         md_head="#3DFF7A", md_link="#6FD3FF", md_code="#FFC24D", json_key="#3DFF7A",
     ),
@@ -251,7 +251,7 @@ def workbench(p, t):
         "panelTitle.activeForeground": p["hl"], "panelTitle.activeBorder": a,
         "panelTitle.inactiveForeground": p["dim"], "panelInput.border": p["border"],
         "panelSectionHeader.background": p["deep"], "panelSectionHeader.foreground": a,
-        "terminal.background": p["bg"], "terminal.foreground": t["fg"], "terminal.border": p["border"],
+        "terminal.background": p["bg"], "terminal.foreground": p.get("term_fg", t["fg"]), "terminal.border": p["border"],
         "terminalCursor.foreground": t["cursor"], "terminalCursor.background": p["bg"],
         "terminal.selectionBackground": a + "4D", "terminal.inactiveSelectionBackground": a + "26",
         "terminal.findMatchBackground": p["find"] + "55",

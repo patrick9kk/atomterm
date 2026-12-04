@@ -16,7 +16,7 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GtkLayerShell", "0.1")
 gi.require_version("WebKit2", "4.1")
-from gi.repository import Gdk, GLib, Gtk, GtkLayerShell, WebKit2  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, GtkLayerShell, WebKit2  # noqa: E402
 
 try:                                   # opcional (python3-gi-cairo): deixa os cliques atravessarem
     gi.require_foreign("cairo")
@@ -65,6 +65,7 @@ class Background:
     def __init__(self):
         self.display = Gdk.Display.get_default()
         self.windows = []
+        self.rebuild_id = 0
         self.ac = on_ac_power()
         self.variant = variant()
         log(f"início: {'tomada' if self.ac else 'bateria'}, {self.display.get_n_monitors()} monitor(es), variante {self.variant}")
@@ -72,6 +73,9 @@ class Background:
         self.display.connect("monitor-added", lambda *_: self.rebuild())
         self.display.connect("monitor-removed", lambda *_: self.rebuild())
         GLib.timeout_add_seconds(POLL_SECONDS, self.poll)
+        CONF.mkdir(parents=True, exist_ok=True)      # pausa pelo botão da barra: reage na hora
+        self.monitor = Gio.File.new_for_path(str(CONF)).monitor_directory(Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", lambda *_: self.poll())
 
     def url(self) -> str:
         return f"{PAGE.as_uri()}?v={self.variant}&fps=12&scale=0.5"
@@ -81,6 +85,10 @@ class Background:
         for i in range(self.display.get_n_monitors()):
             mon = self.display.get_monitor(i)
             win = Gtk.Window()
+            visual = win.get_screen().get_rgba_visual()   # janela transparente: até a página desenhar,
+            if visual:                                    # aparece o wallpaper estático por baixo (sem preto)
+                win.set_visual(visual)
+            win.set_app_paintable(True)
             GtkLayerShell.init_for_window(win)
             GtkLayerShell.set_namespace(win, "atomterm-bg")
             GtkLayerShell.set_layer(win, GtkLayerShell.Layer.BOTTOM)   # acima do wallpaper, abaixo das janelas
@@ -93,7 +101,7 @@ class Background:
             win.set_accept_focus(False)
 
             view = WebKit2.WebView()
-            view.set_background_color(Gdk.RGBA(0, 0, 0, 1))
+            view.set_background_color(Gdk.RGBA(0, 0, 0, 0))
             s = view.get_settings()
             s.set_enable_write_console_messages_to_stdout(False)
             s.set_enable_webgl(False)
@@ -107,11 +115,19 @@ class Background:
         self.apply(reload=True)
 
     def rebuild(self):
+        """Vários eventos de monitor seguidos (comum no login) viram uma recriação só."""
+        if self.rebuild_id:
+            GLib.source_remove(self.rebuild_id)
+        self.rebuild_id = GLib.timeout_add(800, self._rebuild_now)
+
+    def _rebuild_now(self):
+        self.rebuild_id = 0
         log(f"monitores mudaram: agora {self.display.get_n_monitors()}; recriando camadas")
         for win, _ in self.windows:
             win.destroy()
         self.windows = []
-        GLib.timeout_add(500, lambda: (self.build(), False)[1])
+        self.build()
+        return False
 
     def apply(self, reload: bool):
         for win, view in self.windows:

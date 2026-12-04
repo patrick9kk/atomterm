@@ -33,6 +33,10 @@ e o brilho azul da **radiação Cherenkov**.
   como serviço do systemd. **Na bateria a animação congela** no quadro atual, redesenhado em
   resolução total, e o consumo de CPU cai a zero. Na tomada ela continua de onde parou.
   Gasta cerca de 0,2 núcleo de CPU por monitor na tomada (12 quadros/s).
+  No login ele surge suavemente por cima da imagem estática, sem piscar a tela.
+- **Botão na barra superior** (área de status): ícone de átomo que mostra o estado da animação.
+  O clique abre um menu com **Pausar/Retomar** (congela o quadro e a CPU vai a zero) e
+  **Desligar animação**, que encerra o WebKit e libera também a memória.
 
 - **Tema da interface do COSMIC (fase 2):** painel, dock, janelas, botões e apps COSMIC nas cores
   da variante, com cantos retos de terminal e borda azul (ou verde) na janela ativa. Gerado por
@@ -90,6 +94,7 @@ atomterm status                      mostra o estado
 atomterm pip                         abre o painel de pulso animado
 atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
 atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
+atomterm tray on|off                 botão na barra superior para pausar a animação
 ```
 
 ## Como funciona
@@ -102,6 +107,7 @@ atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
 | `bin/atomterm-theme` | Gera o tema da interface do COSMIC para a variante |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
+| `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |
 | `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e congela na bateria |
 | `wallpaper/nucleus.html` | Wallpaper animado (núcleo em ASCII + malha de engenharia) |
 | `build-wallpapers.sh`, `wallpaper/export-nucleus.sh` | Exportam quadros estáticos do núcleo |
@@ -115,7 +121,8 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 - `com.system76.CosmicTheme.Dark/v1/*` e `com.system76.CosmicTheme.Dark.Builder/v1/{accent,bg_color,corner_radii,window_hint}`
 
 O wallpaper animado instala `~/.config/systemd/user/atomterm-bg.service`, que o `off` remove.
-Os gestos usam `atomterm-gestures.service` (removido por `atomterm gestures off`).
+O botão da barra usa `atomterm-tray.service` e três ícones em `~/.local/share/icons/hicolor/scalable/status/`
+(removidos no `off`). Os gestos usam `atomterm-gestures.service` (removido por `atomterm gestures off`).
 No `~/.bashrc`, entra só um bloco marcado entre `# >>> atomterm >>>` e `# <<< atomterm <<<`,
 que o `off` remove.
 

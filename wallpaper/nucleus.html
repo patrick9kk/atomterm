@@ -2,8 +2,10 @@
 <!-- ATOMTERM · wallpaper animado: núcleo atômico feito só de letras e símbolos.
      Uso: nucleus.html?v=full|cherenkov|robco  (&still=1 congela um quadro para exportar PNG) -->
 <html lang="pt-BR"><head><meta charset="UTF-8"><title>ATOMTERM · núcleo</title>
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block;position:fixed;inset:0;width:100%;height:100%}</style>
-</head><body><canvas id="g"></canvas><canvas id="c"></canvas>
+<style>html,body{margin:0;height:100%;background:transparent;overflow:hidden}canvas{display:block;position:fixed;inset:0;width:100%;height:100%}
+/* começa invisível (vê-se o wallpaper estático por baixo) e aparece suave após o 1º quadro: sem piscar no login */
+body.boot{opacity:0}body{transition:opacity .9s ease-out}</style>
+</head><body class="boot"><canvas id="g"></canvas><canvas id="c"></canvas>
 <script>
 const q = new URLSearchParams(location.search);
 let V = q.get('v') || 'full';
@@ -300,6 +302,8 @@ function frame(ms) {
   } else {
     ctx.putImageData(img, 0, 0);
   }
+  if (document.body.classList.contains('boot'))        // 1º quadro pronto: revela no próximo repaint
+    requestAnimationFrame(() => document.body.classList.remove('boot'));
   if (STILL) { const pre = document.createElement('pre'); pre.id = 'png'; pre.textContent = cv.toDataURL('image/png'); document.body.appendChild(pre); document.title = 'done'; }
 }
 STILL ? frame(0) : requestAnimationFrame(frame);

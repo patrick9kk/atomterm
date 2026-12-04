@@ -58,20 +58,22 @@ unset -f _at_git _at_hex
 # nano: barras e seleção nas cores do tema (mantém o realce de sintaxe do sistema)
 _at_nanorc="${XDG_DATA_HOME:-$HOME/.local/share}/atomterm/nanorc"
 if command -v nano >/dev/null; then
-  if [[ ! -f $_at_nanorc || $_AT_STATE -nt $_at_nanorc ]]; then
+  _at_urc=$HOME/.config/nano/nanorc; [[ -f $_at_urc ]] || _at_urc=$HOME/.nanorc
+  if [[ ! -f $_at_nanorc || $_AT_STATE -nt $_at_nanorc || /etc/nanorc -nt $_at_nanorc || $_at_urc -nt $_at_nanorc ]]; then
     mkdir -p "${_at_nanorc%/*}"
     _at_h() { printf '#%x%x%x' $((${_at_c[$1]}/17)) $((${_at_c[$1+1]}/17)) $((${_at_c[$1+2]}/17)); }
-    printf '%s\n' "# gerado pelo ATOMTERM ($_AT_VARIANT)" 'include "/usr/share/nano/*.nanorc"' \
+    { cat /etc/nanorc "$_at_urc" 2>/dev/null   # --rcfile lê só este arquivo: inclui o do sistema e o seu
+    printf '%s\n' "# gerado pelo ATOMTERM ($_AT_VARIANT)" \
       "set titlecolor bold,#000,$(_at_h 3)" "set statuscolor bold,#000,$(_at_h 0)" \
       "set promptcolor bold,#000,$(_at_h 9)" "set errorcolor bold,#fff,#a22" \
       "set selectedcolor #000,$(_at_h 3)" "set numbercolor $(_at_h 12)" "set keycolor $(_at_h 0)" \
       "set functioncolor $(_at_h 6)" "set stripecolor ,#123" "set scrollercolor $(_at_h 3)" \
-      'set linenumbers' 'set indicator' > "$_at_nanorc"
+      'set linenumbers' 'set indicator'; } > "$_at_nanorc"
     unset -f _at_h
   fi
   alias nano="nano --rcfile=$_at_nanorc"
 fi
-unset _at_nanorc
+unset _at_nanorc _at_urc
 
 # ---------- Animação de boot (uma vez por janela de terminal) ----------
 _at_type() {            # imprime um texto "digitado", em blocos para ser rápido

@@ -203,6 +203,9 @@ atomterm widget on|off|monitor [n]   painel de status (monitor automático = o m
 atomterm sounds on|off|test          sons do tema
 atomterm login preview               bloqueia a sessão para ver o visual da tela de login
 atomterm boot build|setup|remove|status|test   tela de boot (setup/remove pedem sudo)
+atomterm font mono|sans              interface em fonte de terminal (padrão) ou normal
+atomterm kbd on|off                  teclado RGB do Predator nas cores do tema
+atomterm chrome                      gera o tema do Chrome e mostra como instalar
 ```
 
 ## Como funciona

@@ -79,7 +79,7 @@ def put(path, text):
     tmp.replace(path)
 
 
-def recolor(rgb, dark, light, accent):
+def recolor(rgb, dark, light, accent, amber=True):
     r, g, b = rgb
     h, s, v = colorsys.rgb_to_hsv(r, g, b)
     if s < 0.12:                                     # cinza → rampa da variante
@@ -89,7 +89,7 @@ def recolor(rgb, dark, light, accent):
     if dh < 0.06:                                    # tons do ciano padrão → destaque da variante
         ah, as_, av = colorsys.rgb_to_hsv(*accent)
         return colorsys.hsv_to_rgb(ah, min(1.0, as_ * s / 0.56), min(1.0, av * v / DEFAULT_ACCENT_V))
-    if 0.03 <= h <= 0.17 and s > 0.3:                # laranja/amarelo de aviso → âmbar #FFB000 (mesmo brilho)
+    if amber and 0.03 <= h <= 0.17 and s > 0.3:      # laranja/amarelo de aviso → âmbar #FFB000 (mesmo brilho)
         return colorsys.hsv_to_rgb(AMBER_HUE, max(s, 0.85), v)
     return rgb                                       # demais cores de status (verde, vermelho): mantém
 
@@ -102,10 +102,10 @@ def transform(text, dark, light, accent):
     return COLOR.sub(sub, text)
 
 
-def transform_hex(text, dark, light, accent):
+def transform_hex(text, dark, light, accent, amber=True):
     def sub(m):
         rgb = tuple(int(m.group(1)[i:i + 2], 16) / 255 for i in (0, 2, 4))
-        return hexc(recolor(rgb, dark, light, accent))[:-2] + m.group(2).upper()
+        return hexc(recolor(rgb, dark, light, accent, amber))[:-2] + m.group(2).upper()
     return HEX.sub(sub, text)
 
 
@@ -134,6 +134,8 @@ def write_v2(cosmic, v, dark, light, accent):
             text = font_ron(fam)                      # interface em fonte de terminal
         elif f.name in SHELL:
             text = SHELL[f.name]
+        elif f.name == "palette":
+            text = transform_hex(text, dark, light, accent, amber=False)
         else:
             text = transform_hex(text, dark, light, accent)
         put(out / f.name, text)
@@ -156,7 +158,7 @@ def write_v2(cosmic, v, dark, light, accent):
         elif f.name in FROSTED:
             text = "false"
         else:
-            text = transform_hex(f.read_text(), dark, light, accent)
+            text = transform_hex(f.read_text(), dark, light, accent, amber=f.name != "palette")
         put(b / f.name, text)
     # painel, dock e applets: lote separado (trocas de canto e de painel juntas geram erros no COSMIC)
     import time

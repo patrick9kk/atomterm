@@ -336,9 +336,8 @@ apply_vscode() {
 }
 
 restore_vscode() {   # antes do restore(), que apaga o backup
-  command -v code >/dev/null || return 0
-  python3 "$ROOT/bin/atomterm-vscode" unset "$VSCODE_SETTINGS" "$BACKUP/vscode-theme" >/dev/null || true
-  code --uninstall-extension atomterm.atomterm-theme >/dev/null 2>&1 || true
+  [[ -f $BACKUP/vscode-theme ]] && { python3 "$ROOT/bin/atomterm-vscode" unset "$VSCODE_SETTINGS" "$BACKUP/vscode-theme" >/dev/null || true; }
+  if command -v code >/dev/null; then code --uninstall-extension atomterm.atomterm-theme >/dev/null 2>&1 || true; fi
 }
 
 # ---------- Google Chrome: tema gerado (instalação manual: o Chrome não permite automatizar) ----------
@@ -381,7 +380,11 @@ ff_profile() {   # o perfil que o Firefox realmente usa (seção [Install...] De
   for d in "$CONF/mozilla/firefox" "$HOME/.mozilla/firefox"; do
     ini="$d/profiles.ini"; [[ -f $ini ]] || continue
     prof=$(awk -F= '/^\[Install/{f=1;next} /^\[/{f=0} f&&$1=="Default"{print $2; exit}' "$ini")
-    [[ -n $prof && -d $d/$prof ]] && { echo "$d/$prof"; return 0; }
+    # sem [Install...] (perfis antigos): o [Profile*] marcado com Default=1
+    [[ -n $prof ]] || prof=$(awk -F= '/^\[Profile/{p="";d=0} $1=="Path"{p=$2} $1=="Default"&&$2=="1"{d=1} d&&p{print p; exit}' "$ini")
+    [[ -n $prof ]] || continue
+    [[ $prof == /* ]] || prof="$d/$prof"
+    [[ -d $prof ]] && { echo "$prof"; return 0; }
   done
   return 1
 }
@@ -461,7 +464,7 @@ apply_kbd() {
   kbd_available || return 0
   [[ -f $KBD_OFF ]] && return 0
   if [[ ! -e $BACKUP/kbd.json ]]; then   # modo, cores e brilho originais, guardados uma única vez
-    python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("kb") or {"type": "off"}))' \
+    python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("kb") or {"type": "none"}))' \
       "$KBD_STATE" > "$BACKUP/kbd.json" 2>/dev/null || { rm -f "$BACKUP/kbd.json"; return 0; }
   fi
   local z
@@ -483,12 +486,14 @@ if k.get("type") == "static":
     print("kb-static", k.get("brightness", 100), *k["zones"])
 elif k.get("type") == "effect":
     print("kb-effect", k["mode"], k["speed"], k["brightness"], k["direction"], k["color"])
-else:
+elif k.get("type") == "off":
     print("kb-off")
+else:
+    sys.exit(1)      # nunca configurado pelo Predator Control: não mexe na luz
 PY
 )" || return 0
   # shellcheck disable=SC2086
-  kbd_run $args || info "Não consegui devolver a cor original do teclado; ela continua no Predator Control."
+  kbd_run $args || { info "Não consegui devolver a cor original do teclado (pkexec)."; return 1; }
 }
 
 # ---------- tela de boot: Plymouth (fase 6) ----------
@@ -778,7 +783,10 @@ cmd_off() {
   rm -f "$CONF/atomterm/force-battery"
   restore_cursor
   restore_sounds
-  restore_kbd
+  if ! restore_kbd; then   # guarda as cores originais fora do backup, que o restore() apaga
+    mkdir -p "$CONF/atomterm"; cp -f "$BACKUP/kbd.json" "$CONF/atomterm/kbd-original.json"
+    info "Cores originais do teclado guardadas em $CONF/atomterm/kbd-original.json (restaure pelo Predator Control)."
+  fi
   restore_vscode
   restore_firefox
   if [[ -d $CHROME_THEME ]]; then
@@ -787,6 +795,7 @@ cmd_off() {
   fi
   restore
   remove_icons_cursors
+  rm -f "$DATA/nanorc"
   bashrc_remove
   rm -f "$STATE"
   info "Tema DESLIGADO · configurações originais restauradas."
@@ -837,15 +846,17 @@ case ${1:-help} in
   kbd)
     case ${2:-} in
       on)  rm -f "$KBD_OFF"; kbd_available || die "predator-helper não encontrado"; is_on && apply_kbd "$(<"$STATE")"; info "Teclado nas cores do tema." ;;
-      off) is_on && restore_kbd; [[ -f $BACKUP/kbd.json ]] && rm -f "$BACKUP/kbd.json"
+      off) if is_on && ! restore_kbd; then die "não consegui restaurar o teclado; backup mantido (tente de novo)"; fi
+           rm -f "$BACKUP/kbd.json"
            mkdir -p "$CONF/atomterm"; touch "$KBD_OFF"; info "Teclado de volta às cores originais." ;;
       *)   die "use: atomterm kbd on|off" ;;
     esac ;;
   font)
     case ${2:-} in
-      mono) rm -f "$CONF/atomterm/font-sans"; is_on && python3 "$ROOT/bin/atomterm-theme" "$(<"$STATE")" "$COSMIC" >/dev/null; info "Interface em fonte monoespaçada (estilo terminal)." ;;
+      mono) rm -f "$CONF/atomterm/font-sans"; if is_on; then backup; python3 "$ROOT/bin/atomterm-theme" "$(<"$STATE")" "$COSMIC" >/dev/null; fi; info "Interface em fonte monoespaçada (estilo terminal)." ;;
       sans) mkdir -p "$CONF/atomterm"; touch "$CONF/atomterm/font-sans"
             if is_on; then   # volta às fontes originais do tema do sistema
+              backup
               python3 "$ROOT/bin/atomterm-theme" "$(<"$STATE")" "$COSMIC" >/dev/null
             fi
             info "Interface com a fonte normal do sistema." ;;
@@ -858,7 +869,7 @@ case ${1:-help} in
                loginctl lock-session ;;
       *)       die "use: atomterm login preview" ;;
     esac ;;
-  chrome) is_on || die "ligue o tema primeiro: atomterm on"; apply_chrome "$(<"$STATE")"; chrome_help ;;
+  chrome) is_on || die "ligue o tema primeiro: atomterm on"; command -v google-chrome >/dev/null || die "Google Chrome não encontrado"; apply_chrome "$(<"$STATE")"; chrome_help ;;
   sounds)
     case ${2:-} in
       on)   rm -f "$SOUNDS_OFF"; is_on && apply_sounds; info "Sons LIGADOS." ;;

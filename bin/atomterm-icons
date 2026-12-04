@@ -7,7 +7,11 @@ Duas camadas, a de cima vence:
   2. desenhos próprios (pastas, tipos de arquivo comuns, dispositivos, apps do COSMIC):
      contorno de fósforo com halo, miolo escuro translúcido, cantos chanfrados e glifo
      interno simples. Cada desenho cobre vários nomes freedesktop por links simbólicos.
-Os ícones simbólicos não são tocados: o COSMIC já os pinta com a cor do tema.
+Os simbólicos do Cosmic não são recoloridos. Por cima deles vem uma terceira camada:
+  3. simbólicos próprios (-symbolic) para painel, OSD, barra de título e menus, em estilo de
+     instrumento de painel (medidores de LED segmentados, colchetes de terminal), desenhados
+     pixel a pixel numa grade de 16 px em uma cor só (#bebebe), que o COSMIC/GTK trocam pela
+     cor do tema.
 
 Uso: atomterm-icons <full|cherenkov|robco> <pasta de saída>
 """
@@ -897,6 +901,798 @@ for _ctx, _f, _al in D.values():
     _al[:] = [a for a in _al if a not in THIRD_PARTY]
 
 
+# ------------------------------------------------------------------ camada 3: simbólicos
+# Desenhados numa matriz de 16 x 16 pixels (cada célula acesa vira um quadrado de 1 px), em uma
+# só cor (#bebebe, a convenção de ícone simbólico). O COSMIC e o GTK trocam essa cor pela do
+# tema, então eles seguem a variante sozinhos. Partes "apagadas" (barra de volume vazia, arco de
+# sinal ausente) usam opacity simples. Sem filtros, gradientes, máscaras nem texto.
+SYM = "#bebebe"
+GHOST = "0.35"
+SYM_CONTEXTS = {"status": "Status", "actions": "Actions", "devices": "Devices", "apps": "Applications"}
+
+
+class Px:
+    """Matriz 16 x 16 com células acesas (on) e esmaecidas (dim)."""
+
+    def __init__(self):
+        self.on, self.dim = set(), set()
+
+    def put(self, x, y, dim=False):
+        if 0 <= x < 16 and 0 <= y < 16:
+            (self.dim if dim else self.on).add((x, y))
+        return self
+
+    def off(self, x, y):
+        self.on.discard((x, y))
+        self.dim.discard((x, y))
+        return self
+
+    def rect(self, x0, y0, x1, y1, dim=False):
+        """Retângulo cheio; cantos inclusivos."""
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self.put(x, y, dim)
+        return self
+
+    def clear(self, x0, y0, x1, y1):
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                self.off(x, y)
+        return self
+
+    def box(self, x0, y0, x1, y1, t=1, dim=False, cut=0):
+        """Contorno de espessura t; cut = chanfro (apaga o pixel de canto)."""
+        self.rect(x0, y0, x1, y0 + t - 1, dim).rect(x0, y1 - t + 1, x1, y1, dim)
+        self.rect(x0, y0, x0 + t - 1, y1, dim).rect(x1 - t + 1, y0, x1, y1, dim)
+        if cut:
+            for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+                self.off(x, y)
+        return self
+
+    def line(self, x0, y0, x1, y1, dim=False, t=1):
+        """Bresenham; t = 2 engrossa para a direita."""
+        dx, dy = abs(x1 - x0), -abs(y1 - y0)
+        sx, sy = (1 if x1 > x0 else -1), (1 if y1 > y0 else -1)
+        e = dx + dy
+        while True:
+            for k in range(t):
+                self.put(x0 + k, y0, dim)
+            if (x0, y0) == (x1, y1):
+                return self
+            e2 = 2 * e
+            if e2 >= dy:
+                e += dy
+                x0 += sx
+            if e2 <= dx:
+                e += dx
+                y0 += sy
+
+    def art(self, rows, ox=0, oy=0):
+        """Desenho em texto: '#' acende, '+' esmaece, qualquer outro caractere pula."""
+        for j, row in enumerate(rows):
+            for i, ch in enumerate(row):
+                if ch in "#+":
+                    self.put(ox + i, oy + j, ch == "+")
+        return self
+
+    def stamp(self, pts, halo=1):
+        """Sobrepõe pts abrindo uma folga de `halo` px em volta (recorte limpo)."""
+        pts = set(pts)
+        ring = {(x + a, y + b) for x, y in pts for a in range(-halo, halo + 1)
+                for b in range(-halo, halo + 1) if abs(a) + abs(b) <= halo}
+        for p in ring:
+            self.off(*p)
+        for p in pts:
+            self.put(*p)
+        return self
+
+    def slash(self):
+        """Traço diagonal de "desativado" com folga de 1 px dos dois lados."""
+        return self.stamp([(i + k, i) for i in range(1, 15) for k in (0, -1) if i + k >= 1])
+
+    def ghost_all(self):
+        self.dim |= self.on
+        self.on = set()
+        return self
+
+    @staticmethod
+    def _d(cells):
+        used, out = set(), []
+        for y in range(16):
+            x = 0
+            while x < 16:
+                if (x, y) in cells and (x, y) not in used:
+                    x1 = x
+                    while (x1 + 1, y) in cells and (x1 + 1, y) not in used:
+                        x1 += 1
+                    y1 = y
+                    while all((k, y1 + 1) in cells and (k, y1 + 1) not in used for k in range(x, x1 + 1)):
+                        y1 += 1
+                    used |= {(k, j) for k in range(x, x1 + 1) for j in range(y, y1 + 1)}
+                    w, h = x1 - x + 1, y1 - y + 1
+                    out.append(f"M{x} {y}h{w}v{h}h-{w}z")
+                    x = x1 + 1
+                else:
+                    x += 1
+        return "".join(out)
+
+    def svg(self):
+        body = f'<path fill="{SYM}" d="{self._d(self.on)}"/>' if self.on else ""
+        dim = self.dim - self.on
+        if dim:
+            body += f'<path fill="{SYM}" opacity="{GHOST}" d="{self._d(dim)}"/>'
+        return ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
+                + body + "</svg>\n")
+
+
+S = {}       # nome principal -> (contexto, função, [aliases])
+
+
+def sym(name, ctx, *aliases):
+    def deco(f):
+        S[name] = (ctx, f, list(aliases))
+        return f
+    return deco
+
+
+def _s(name, ctx, f, *aliases):
+    S[name] = (ctx, f, list(aliases))
+
+
+# --- peças
+def p_speaker(g):
+    g.rect(1, 6, 2, 9)                       # corpo
+    for i, x in enumerate((3, 4, 5)):         # cone em degraus
+        g.rect(x, 5 - i, x, 10 + i)
+
+
+def p_meter(g, lit, x0=8, total=4):
+    """Medidor de LED: barras de 1 px que crescem 1 segmento (2 px + 1 de folga) por vez."""
+    for k in range(total):
+        x = x0 + 2 * k
+        for j in range(k + 1):
+            g.rect(x, 11 - 3 * j, x, 12 - 3 * j, dim=k >= lit)
+
+
+def p_x(g, x0, y0, s=5, bold=False):
+    g.line(x0, y0, x0 + s, y0 + s).line(x0 + s, y0, x0, y0 + s)
+    if bold:
+        g.line(x0 + 1, y0, x0 + s, y0 + s - 1).line(x0 + s - 1, y0, x0, y0 + s - 1)
+
+
+def disc(cx, cy, r):
+    return {(x, y) for x in range(16) for y in range(16) if math.hypot(x + 0.5 - cx, y + 0.5 - cy) <= r}
+
+
+def p_mic(g, ox=0):
+    g.art(["..###..",
+           ".#####.",
+           ".#####.",
+           ".#...#.",
+           ".#####.",
+           ".#####.",
+           "#.###.#",
+           "#.....#",
+           ".#####.",
+           "...#...",
+           "...#...",
+           ".#####."], ox, 2)
+
+
+def p_sun(g, core="fill", rays=8):
+    if core == "fill":
+        g.rect(5, 5, 10, 10).off(5, 5).off(10, 5).off(5, 10).off(10, 10)
+    else:
+        g.box(5, 5, 10, 10, cut=1)
+    if rays >= 4:
+        g.rect(7, 0, 8, 2).rect(7, 13, 8, 15).rect(0, 7, 2, 8).rect(13, 7, 15, 8)
+    if rays >= 8:
+        for x, y, sx, sy in ((2, 2, 1, 1), (13, 2, -1, 1), (2, 13, 1, -1), (13, 13, -1, -1)):
+            g.put(x, y).put(x + sx, y + sy).put(x + sx, y).put(x, y + sy)
+
+
+BAT_X = (2, 4, 6, 8, 10)
+
+
+def p_battery(g, level=None, dashed=False):
+    """Pilha deitada; level 0..100 acende segmentos de 1 px (meio segmento = só a metade de baixo)."""
+    if dashed:
+        for x in range(0, 13, 2):
+            g.put(x, 3).put(x, 12)
+        for y in range(3, 13, 2):
+            g.put(0, y).put(12, y)
+        g.put(13, 6).put(14, 7).put(13, 8).put(14, 9)
+        return
+    g.box(0, 3, 12, 12).rect(13, 6, 14, 9)
+    if level is None:
+        return
+    v = 0 if level <= 0 else max(1, round(level / 10))   # meios segmentos acesos (0..10)
+    for i, x in enumerate(BAT_X):
+        if v >= 2 * i + 2:
+            g.rect(x, 5, x, 10)
+        elif v == 2 * i + 1:
+            g.rect(x, 8, x, 10)
+
+
+BOLT = ["...###",
+        "..###.",
+        ".#####",
+        "#####.",
+        ".###..",
+        "###...", ]
+
+
+def p_bolt(g, ox=3, oy=5):
+    """Carregando: os segmentos ficam esmaecidos (o nível continua legível) e o raio vem por cima."""
+    g.dim |= {p for p in g.on if 1 <= p[0] <= 11 and 4 <= p[1] <= 11}
+    g.on -= g.dim
+    pts = {(ox + i, oy + j) for j, r in enumerate(BOLT) for i, c in enumerate(r) if c == "#"}
+    for x, y in pts:
+        for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            if 1 <= x + a <= 11 and 4 <= y + b <= 11:
+                g.off(x + a, y + b)
+    for p in pts:
+        g.put(*p)
+
+
+def p_arcs(g, lit, cx=8, cy=14, radii=(4.5, 8, 11.5), half=0.8):
+    """Leque de sinal: ponto + três arcos (os segmentos do medidor), de 45° para cada lado."""
+    g.rect(cx - 1, cy - 2, cx, cy - 1, dim=lit < 1)
+    for k, r in enumerate(radii):
+        for y in range(16):
+            for x in range(16):
+                px, py = x + 0.5 - cx, y + 0.5 - cy
+                if py < 0 and abs(math.hypot(px, py) - r) <= half and abs(px) <= -py * 1.05:
+                    g.put(x, y, dim=lit < k + 2)
+
+
+def p_bell(g):
+    g.art([".......##.......",
+           ".....######.....",
+           "....########....",
+           "....########....",
+           "....########....",
+           "....########....",
+           "...##########...",
+           "..############..",
+           "..############..",
+           "................",
+           "......####......"], 0, 2)
+
+
+def p_lock(g, oy=0):
+    g.box(5, 1 + oy, 10, 7 + oy, t=1, cut=1).clear(6, 6 + oy, 9, 7 + oy)
+    g.rect(3, 7 + oy, 12, 14 + oy).clear(7, 9 + oy, 8, 11 + oy)
+
+
+def p_brackets(g):
+    g.rect(1, 2, 1, 13).rect(2, 2, 3, 2).rect(2, 13, 3, 13)
+    g.rect(14, 2, 14, 13).rect(12, 2, 13, 2).rect(12, 13, 13, 13)
+
+
+def p_window(g, x0, y0, x1, y1, fill=False):
+    g.box(x0, y0, x1, y1).rect(x0, y0, x1, y0 + 1)
+    if fill:
+        g.rect(x0, y0, x1, y1)
+
+
+def p_chevron(g, d):
+    pts = [(10 - i, 2 + i) for i in range(7)] + [(4 + i, 8 + i) for i in range(1, 7)]
+    for x, y in pts:
+        for k in (0, 1):
+            X, Y = x + k, y
+            if d == "left":
+                g.put(X, Y)
+            elif d == "right":
+                g.put(15 - X, Y)
+            elif d == "up":
+                g.put(Y, X)
+            else:
+                g.put(Y, 15 - X)
+
+
+def p_tri(g, d, x0=4, y0=5, n_=4):
+    for i in range(n_):
+        for k in range(i, 2 * n_ - i):
+            if d == "down":
+                g.put(x0 + k, y0 + i)
+            elif d == "up":
+                g.put(x0 + k, y0 + n_ - 1 - i + 1)
+            elif d == "right":
+                g.put(y0 + i, x0 + k)
+            else:
+                g.put(y0 + n_ - i, x0 + k)
+
+
+
+
+# --- volume (OSD e painel)
+for _lv, _nm in enumerate(("low", "medium", "high", "overamplified"), start=1):
+    def _vol(g, lv=_lv):
+        p_speaker(g)
+        p_meter(g, lv)
+    _s(f"audio-volume-{_nm}-symbolic", "status", _vol,
+       *(["audio-speakers-symbolic", "com.system76.CosmicAppletAudio-symbolic"] if _nm == "high" else []))
+
+
+@sym("audio-volume-muted-symbolic", "status", "audio-volume-muted-blocking-symbolic")
+def s_vol_muted(g):
+    p_speaker(g)
+    p_x(g, 9, 5)
+
+
+# --- microfone
+for _lv, _nm in enumerate(("low", "medium", "high"), start=1):
+    def _mic(g, lv=_lv):
+        p_mic(g, 0)
+        p_meter(g, lv, x0=9, total=3)
+    _s(f"microphone-sensitivity-{_nm}-symbolic", "status", _mic)
+
+
+@sym("microphone-sensitivity-muted-symbolic", "status")
+def s_mic_muted(g):
+    p_mic(g, 0)
+    p_x(g, 10, 5, 4)
+
+
+@sym("audio-input-microphone-symbolic", "devices", "audio-input-microphone-high-symbolic")
+def s_mic(g):
+    p_mic(g, 4)
+
+
+@sym("microphone-disabled-symbolic", "status", "microphone-hardware-disabled-symbolic",
+     "audio-input-microphone-muted-symbolic")
+def s_mic_off(g):
+    p_mic(g, 4)
+    g.slash()
+
+
+# --- brilho
+_s("display-brightness-high-symbolic", "status", lambda g: p_sun(g, "fill", 8),
+   "display-brightness-symbolic", "cosmic-applet-battery-display-brightness-high-symbolic")
+_s("display-brightness-medium-symbolic", "status", lambda g: p_sun(g, "line", 8),
+   "cosmic-applet-battery-display-brightness-medium-symbolic")
+_s("display-brightness-low-symbolic", "status", lambda g: p_sun(g, "line", 4),
+   "cosmic-applet-battery-display-brightness-low-symbolic")
+_s("display-brightness-off-symbolic", "status", lambda g: p_sun(g, "line", 0),
+   "cosmic-applet-battery-display-brightness-off-symbolic")
+
+
+@sym("keyboard-brightness-symbolic", "status")
+def s_kbd_bright(g):
+    g.box(0, 8, 15, 15, cut=1)
+    for x in range(2, 14, 3):
+        g.rect(x, 10, x + 1, 10)
+    g.rect(4, 13, 11, 13)
+    g.rect(7, 0, 8, 2).line(2, 2, 4, 4).line(13, 2, 11, 4)
+
+
+# --- bateria (applet do COSMIC usa cosmic-applet-battery-level-N[-limited][-charging]-symbolic)
+CBAT = (0, 5, 10, 20, 35, 50, 65, 80, 90, 100)
+for _lv in CBAT:
+    for _ch in (False, True):
+        def _bat(g, lv=_lv, ch=_ch):
+            p_battery(g, lv)
+            if ch:
+                p_bolt(g)
+        base = f"cosmic-applet-battery-level-{_lv}"
+        tail = "-charging-symbolic" if _ch else "-symbolic"
+        al = [f"{base}-limited{tail}"]
+        # nomes freedesktop (Adwaita/Pop) apontam para o nível mais próximo
+        for a in range(0, 101, 10):
+            if min(CBAT, key=lambda c: (abs(c - a), -c)) == _lv:
+                al.append(f"battery-level-{a}{'-charging' if _ch else ''}-symbolic")
+        if _lv == 100 and _ch:
+            al += ["battery-level-100-charged-symbolic", "battery-full-charged-symbolic",
+                   "battery-full-charging-symbolic"]
+        if _lv == 100 and not _ch:
+            al += ["battery-full-symbolic", "battery-symbolic", "com.system76.CosmicAppletBattery-symbolic"]
+        if _lv == 65 and not _ch:
+            al += ["battery-good-symbolic"]
+        if _lv == 65 and _ch:
+            al += ["battery-good-charging-symbolic"]
+        if _lv == 20 and not _ch:
+            al += ["battery-low-symbolic"]
+        if _lv == 20 and _ch:
+            al += ["battery-low-charging-symbolic"]
+        if _lv == 0 and _ch:
+            al += ["battery-empty-charging-symbolic", "battery-caution-charging-symbolic"]
+        if _lv == 0 and not _ch:
+            al += ["battery-empty-symbolic"]
+        _s(base + tail, "status", _bat, *al)
+
+
+@sym("battery-caution-symbolic", "status", "battery-action-symbolic")
+def s_bat_caution(g):
+    p_battery(g, 0)
+    g.rect(6, 5, 6, 8).put(6, 10)
+
+
+@sym("battery-missing-symbolic", "status")
+def s_bat_missing(g):
+    p_battery(g, dashed=True)
+
+
+@sym("plugged-into-power-symbolic", "status", "ac-adapter-symbolic")
+def s_plug(g):
+    g.rect(5, 0, 5, 3).rect(10, 0, 10, 3)
+    g.rect(3, 4, 12, 9).off(3, 9).off(12, 9).rect(4, 10, 11, 10)
+    g.rect(7, 11, 8, 15)
+
+
+# --- rede sem fio
+for _lv, _nm in enumerate(("none", "weak", "ok", "good", "excellent")):
+    al = [f"network-wireless-secure-signal-{_nm}-symbolic"]
+    if _nm == "excellent":
+        al += ["network-wireless-connected-symbolic", "network-wireless-encrypted-symbolic",
+               "network-wireless-symbolic", "com.system76.CosmicAppletNetwork-symbolic",
+               "network-wireless-hotspot-symbolic"]
+    _s(f"network-wireless-signal-{_nm}-symbolic", "status", lambda g, lv=_lv: p_arcs(g, lv), *al)
+
+
+@sym("network-wireless-offline-symbolic", "status", "network-wireless-disabled-symbolic",
+     "network-wireless-hardware-disabled-symbolic", "network-wireless-disconnected-symbolic")
+def s_wifi_off(g):
+    p_arcs(g, 4)
+    g.ghost_all()
+    g.slash()
+
+
+@sym("network-wireless-acquiring-symbolic", "status")
+def s_wifi_acq(g):
+    p_arcs(g, 0)
+    g.rect(7, 12, 8, 13)
+    g.put(11, 14).put(13, 14).put(15, 14)
+
+
+@sym("network-wireless-error-symbolic", "status", "network-wireless-no-route-symbolic")
+def s_wifi_err(g):
+    p_arcs(g, 0)
+    g.stamp([(13, y) for y in range(1, 8)] + [(14, y) for y in range(1, 8)]
+            + [(13, 10), (14, 10), (13, 11), (14, 11)])
+
+
+def p_wired(g, ok=True):
+    g.box(5, 0, 10, 4).rect(6, 2, 9, 2)
+    g.rect(7, 5, 8, 7, dim=not ok)
+    g.rect(2, 8, 13, 8, dim=not ok)
+    g.rect(2, 9, 2, 10).rect(13, 9, 13, 10)
+    g.box(0, 11, 5, 15).box(10, 11, 15, 15)
+
+
+@sym("network-wired-symbolic", "status", "network-wired-acquiring-symbolic", "network-transmit-receive-symbolic",
+     "network-idle-symbolic")
+def s_wired(g):
+    p_wired(g)
+
+
+@sym("network-wired-disconnected-symbolic", "status", "network-wired-no-route-symbolic",
+     "network-wired-error-symbolic", "network-wired-offline-symbolic", "network-offline-symbolic",
+     "network-error-symbolic", "network-disconnected-symbolic")
+def s_wired_off(g):
+    p_wired(g, ok=False)
+    x = Px()
+    p_x(x, 6, 5, 3)
+    g.stamp(x.on, halo=0)
+
+
+@sym("network-vpn-symbolic", "status", "network-vpn-acquiring-symbolic")
+def s_vpn(g):
+    p_brackets(g)
+    g.rect(7, 3, 8, 3).rect(6, 4, 6, 6).rect(9, 4, 9, 6)
+    g.rect(5, 7, 10, 12).clear(7, 9, 8, 10)
+
+
+@sym("airplane-mode-symbolic", "status")
+def s_plane(g):
+    g.art([".......##.......",
+           ".......##.......",
+           "......####......",
+           "......####......",
+           ".....######.....",
+           "...##########...",
+           ".##############.",
+           "##....####....##",
+           ".......##.......",
+           ".......##.......",
+           ".......##.......",
+           ".....######.....",
+           "....##.##.##...."], 0, 1)
+
+
+@sym("airplane-mode-disabled-symbolic", "status")
+def s_plane_off(g):
+    s_plane(g)
+    g.slash()
+
+
+# --- bluetooth: runa geométrica
+def p_rune(g):
+    g.art(["......##........",
+           "......###.......",
+           "......####......",
+           "..##..##.##.....",
+           "...##.##..##....",
+           "....####.##.....",
+           ".....#####......",
+           "......###.......",
+           ".....#####......",
+           "....####.##.....",
+           "...##.##..##....",
+           "..##..##.##.....",
+           "......####......",
+           "......###.......",
+           "......##........"], 1, 0)
+
+
+@sym("bluetooth-active-symbolic", "status", "cosmic-applet-bluetooth-active-symbolic", "bluetooth-symbolic",
+     "com.system76.CosmicAppletBluetooth-symbolic", "bluetooth-paired-symbolic")
+def s_bt(g):
+    p_rune(g)
+
+
+@sym("bluetooth-disabled-symbolic", "status", "cosmic-applet-bluetooth-disabled-symbolic",
+     "bluetooth-hardware-disabled-symbolic")
+def s_bt_off(g):
+    p_rune(g)
+    g.ghost_all()
+    g.slash()
+
+
+# --- barra de título: colchetes de terminal
+@sym("window-close-symbolic", "actions", "application-exit-symbolic")
+def s_close(g):
+    p_brackets(g)
+    p_x(g, 5, 5, 5, bold=True)
+
+
+@sym("window-minimize-symbolic", "actions")
+def s_min(g):
+    p_brackets(g)
+    g.rect(5, 10, 10, 11)
+
+
+@sym("window-maximize-symbolic", "actions", "view-fullscreen-symbolic")
+def s_max(g):
+    p_brackets(g)
+    p_window(g, 5, 4, 10, 11)
+
+
+@sym("window-restore-symbolic", "actions", "view-restore-symbolic")
+def s_restore(g):
+    p_brackets(g)
+    g.rect(7, 4, 11, 5).rect(11, 4, 11, 8)
+    p_window(g, 4, 7, 9, 11)
+
+
+# --- notificações
+@sym("cosmic-applet-notification-symbolic", "status", "notification-symbolic",
+     "preferences-system-notifications-symbolic", "com.system76.CosmicAppletNotifications-symbolic",
+     "notifications-applet-symbolic")
+def s_bell(g):
+    p_bell(g)
+
+
+@sym("cosmic-applet-notification-new-symbolic", "status", "notification-new-symbolic",
+     "notifications-new-symbolic")
+def s_bell_new(g):
+    p_bell(g)
+    g.stamp([(x, y) for x in (12, 13, 14) for y in (0, 1, 2)])
+
+
+@sym("cosmic-applet-notification-disabled-symbolic", "status", "notification-disabled-symbolic",
+     "notifications-disabled-symbolic")
+def s_bell_off(g):
+    p_bell(g)
+    g.slash()
+
+
+# --- sessão e energia
+@sym("system-shutdown-symbolic", "actions", "com.system76.CosmicAppletPower-symbolic",
+     "system-power-symbolic", "gnome-power-manager-symbolic")
+def s_power(g):
+    g.box(2, 3, 13, 14, t=2).clear(6, 3, 9, 4)
+    g.rect(7, 0, 8, 8)
+
+
+@sym("system-reboot-symbolic", "actions", "system-restart-symbolic", "view-refresh-symbolic")
+def s_reboot(g):
+    g.box(2, 3, 13, 14, t=2).clear(9, 3, 13, 4)
+    g.art(["#.....",
+           "##....",
+           "###...",
+           "####..",
+           "###...",
+           "##....",
+           "#....."], 8, 1)
+
+
+@sym("system-log-out-symbolic", "actions")
+def s_logout(g):
+    g.rect(1, 1, 2, 14).rect(3, 1, 8, 2).rect(3, 13, 8, 14)
+    g.rect(5, 7, 12, 8)
+    g.line(10, 4, 13, 7).line(10, 11, 13, 8).line(9, 4, 12, 7).line(9, 11, 12, 8)
+
+
+@sym("system-lock-screen-symbolic", "actions", "changes-prevent-symbolic", "lock-symbolic")
+def s_lock(g):
+    p_lock(g)
+
+
+@sym("system-suspend-symbolic", "actions", "weather-clear-night-symbolic")
+def s_suspend(g):
+    for p in disc(7.5, 8, 7) - disc(11, 5.5, 5.5):
+        g.put(*p)
+
+
+# --- entrada, acessibilidade, dispositivos
+@sym("input-keyboard-symbolic", "devices", "com.system76.CosmicAppletInputSources-symbolic",
+     "keyboard-symbolic", "input-keyboard-virtual-symbolic")
+def s_kbd(g):
+    g.box(0, 3, 15, 12, cut=1)
+    for y in (5, 7):
+        for x in range(2, 14, 2):
+            g.put(x, y)
+    g.rect(2, 9, 3, 9).rect(5, 9, 10, 9).rect(12, 9, 13, 9)
+
+
+@sym("input-touchpad-symbolic", "devices")
+def s_touchpad(g):
+    g.box(1, 1, 14, 14, cut=1).rect(2, 10, 13, 10).rect(7, 11, 8, 13)
+
+
+@sym("touchpad-disabled-symbolic", "status")
+def s_touchpad_off(g):
+    s_touchpad(g)
+    g.ghost_all()
+    g.slash()
+
+
+@sym("preferences-desktop-accessibility-symbolic", "apps", "applications-accessibility-symbolic",
+     "com.system76.CosmicAppletA11y-symbolic", "accessibility-symbolic")
+def s_a11y(g):
+    g.rect(7, 0, 8, 1)
+    g.rect(1, 3, 14, 4)
+    g.rect(6, 5, 9, 8)
+    g.rect(5, 9, 6, 11).rect(9, 9, 10, 11).rect(4, 12, 5, 14).rect(10, 12, 11, 14)
+
+
+@sym("audio-headphones-symbolic", "devices", "audio-headset-symbolic", "headphones-symbolic")
+def s_phones(g):
+    g.rect(4, 1, 11, 2).rect(2, 3, 3, 4).rect(12, 3, 13, 4).rect(1, 5, 2, 8).rect(13, 5, 14, 8)
+    g.rect(1, 9, 4, 14).rect(11, 9, 14, 14)
+    g.clear(3, 10, 3, 13).clear(12, 10, 12, 13)
+
+
+@sym("display-symbolic", "devices", "video-display-symbolic", "computer-symbolic")
+def s_display(g):
+    g.box(0, 1, 15, 11, cut=1).rect(7, 12, 8, 13).rect(4, 14, 11, 14)
+
+
+@sym("com.system76.CosmicAppletTime-symbolic", "apps", "preferences-system-time-symbolic",
+     "alarm-symbolic", "x-office-calendar-symbolic")
+def s_clock(g):
+    g.box(1, 1, 14, 14, cut=1)
+    for x, y in ((7, 2), (8, 2), (7, 13), (8, 13), (2, 7), (2, 8), (13, 7), (13, 8)):
+        g.put(x, y)
+    g.rect(7, 4, 8, 8).rect(9, 7, 11, 8)
+
+
+# --- tiling e janelas
+@sym("com.system76.CosmicAppletTiling.On", "apps", "com.system76.CosmicAppletTiling-symbolic",
+     "view-dual-symbolic", "window-tile-symbolic")
+def s_tile_on(g):
+    p_window(g, 0, 1, 7, 14)
+    p_window(g, 9, 1, 15, 6)
+    p_window(g, 9, 9, 15, 14)
+
+
+@sym("com.system76.CosmicAppletTiling.Off", "apps", "window-stack-symbolic")
+def s_tile_off(g):
+    g.rect(4, 1, 15, 2).rect(15, 1, 15, 10).rect(12, 10, 15, 10)
+    p_window(g, 0, 5, 11, 14)
+
+
+@sym("window-swap-symbolic", "actions")
+def s_swap(g):
+    p_window(g, 0, 1, 6, 14)
+    p_window(g, 9, 1, 15, 14)
+    g.stamp([(x, 7) for x in range(4, 12)] + [(x, 8) for x in range(4, 12)])
+
+
+# --- navegação e menus
+_s("go-previous-symbolic", "actions", lambda g: p_chevron(g, "left"), "go-next-symbolic-rtl")
+_s("go-next-symbolic", "actions", lambda g: p_chevron(g, "right"), "go-previous-symbolic-rtl")
+_s("go-up-symbolic", "actions", lambda g: p_chevron(g, "up"))
+_s("go-down-symbolic", "actions", lambda g: p_chevron(g, "down"))
+_s("pan-down-symbolic", "actions", lambda g: p_tri(g, "down", 4, 6))
+_s("pan-up-symbolic", "actions", lambda g: p_tri(g, "up", 4, 5))
+_s("pan-end-symbolic", "actions", lambda g: p_tri(g, "right", 4, 6), "pan-start-symbolic-rtl")
+_s("pan-start-symbolic", "actions", lambda g: p_tri(g, "left", 4, 5), "pan-end-symbolic-rtl")
+
+
+@sym("open-menu-symbolic", "actions", "application-menu-symbolic", "view-list-symbolic")
+def s_menu(g):
+    for y in (3, 7, 11):
+        g.rect(1, y, 2, y + 1).rect(4, y, 14, y + 1)
+
+
+@sym("view-more-symbolic", "actions", "view-more-vertical-symbolic")
+def s_more(g):
+    for y in (2, 7, 12):
+        g.rect(7, y, 8, y + 1)
+
+
+@sym("view-more-horizontal-symbolic", "actions")
+def s_more_h(g):
+    for x in (2, 7, 12):
+        g.rect(x, 7, x + 1, 8)
+
+
+@sym("system-search-symbolic", "actions", "edit-find-symbolic", "search-symbolic")
+def s_search(g):
+    g.box(1, 1, 10, 10, t=2, cut=1)
+    for i in range(5):
+        g.rect(10 + i, 10 + i, 11 + i, 11 + i)
+    g.off(15, 15)
+
+
+@sym("edit-clear-symbolic", "actions", "edit-clear-all-symbolic")
+def s_clear(g):
+    for i in range(5):
+        g.rect(1 + i, 7 - i, 1 + i, 8 + i)
+    g.rect(6, 3, 15, 12)
+    for p in [(8 + i, 5 + i) for i in range(6)] + [(13 - i, 5 + i) for i in range(6)]:
+        g.off(*p)
+
+
+@sym("media-playback-start-symbolic", "actions")
+def s_play(g):
+    for i in range(7):
+        g.rect(4 + i, 2 + i, 4 + i, 13 - i)
+
+
+@sym("media-playback-pause-symbolic", "actions")
+def s_pause(g):
+    g.rect(3, 2, 6, 13).rect(9, 2, 12, 13)
+
+
+@sym("media-playback-stop-symbolic", "actions")
+def s_stop(g):
+    g.rect(3, 3, 12, 12)
+
+
+@sym("media-skip-forward-symbolic", "actions")
+def s_next(g):
+    for i in range(5):
+        g.rect(1 + i, 3 + i, 1 + i, 12 - i).rect(7 + i, 3 + i, 7 + i, 12 - i)
+    g.rect(13, 3, 14, 12)
+
+
+@sym("media-skip-backward-symbolic", "actions")
+def s_prev(g):
+    for i in range(5):
+        g.rect(14 - i, 3 + i, 14 - i, 12 - i).rect(8 - i, 3 + i, 8 - i, 12 - i)
+    g.rect(1, 3, 2, 12)
+
+
+@sym("media-eject-symbolic", "actions")
+def s_eject(g):
+    for i in range(6):
+        g.rect(7 - i, 2 + i, 8 + i, 2 + i)
+    g.rect(2, 10, 13, 12)
+
+
+@sym("list-add-symbolic", "actions", "value-increase-symbolic")
+def s_add(g):
+    g.rect(7, 2, 8, 13).rect(2, 7, 13, 8)
+
+
+@sym("list-remove-symbolic", "actions", "value-decrease-symbolic")
+def s_remove(g):
+    g.rect(2, 7, 13, 8)
+
+
 # ------------------------------------------------------------------ escrita
 def put(path, text):
     if path.is_symlink() or path.exists():
@@ -946,13 +1742,29 @@ def main():
             if other != ctx and (p.exists() or p.is_symlink()):
                 link(p, f"../{ctx}/{name}.svg")
 
-    dirs = [f"scalable/{c}" for c in CONTEXTS]
+    # camada 3: simbólicos próprios (uma cor, grade de 16 px) + aliases
+    ctxs = dict(CONTEXTS, **SYM_CONTEXTS)
+    sym_names = {}
+    for name, (ctx, fn, aliases) in S.items():
+        g = Px()
+        fn(g)
+        (out / "scalable" / ctx).mkdir(parents=True, exist_ok=True)
+        put(out / "scalable" / ctx / f"{name}.svg", g.svg())
+        sym_names[name] = ctx
+    for name, (ctx, fn, aliases) in S.items():
+        for a in aliases:
+            if a not in sym_names:
+                link(out / "scalable" / ctx / f"{a}.svg", f"{name}.svg")
+                sym_names[a] = ctx
+
+    dirs = [f"scalable/{c}" for c in ctxs]
     sections = "".join(f"\n[scalable/{c}]\nSize=64\nMinSize=8\nMaxSize=512\nType=Scalable\nContext={x}\n"
-                       for c, x in CONTEXTS.items())
+                       for c, x in ctxs.items())
     (out / "index.theme").write_text(
         "[Icon Theme]\nName=ATOMTERM\nComment=Ícones de monitor vetorial do ATOMTERM (NUCLEUS INDUSTRIES)\n"
         f"Inherits=Cosmic,Pop,hicolor\nExample=folder\nDirectories={','.join(dirs)}\n{sections}")
-    print(f"ícones atomterm-{v} gerados em {out} ({len(D)} desenhos, {len(owner)} nomes)")
+    print(f"ícones atomterm-{v} gerados em {out} ({len(D)} desenhos, {len(owner)} nomes; "
+          f"{len(S)} simbólicos, {len(sym_names)} nomes)")
 
 
 if __name__ == "__main__":

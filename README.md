@@ -76,8 +76,14 @@ e o brilho azul da **radiação Cherenkov**.
 
     O estilo é o dos cursores: contorno de fósforo com halo, miolo escuro, cantos chanfrados e
     plaquetas "AT-xx" a partir de 48 px. O que não foi redesenhado usa o ícone colorido do Cosmic
-    recolorido na rampa da variante. Os simbólicos seguem a cor do tema, e apps de terceiros
-    mantêm os ícones deles.
+    recolorido na rampa da variante. Apps de terceiros mantêm os ícones deles.
+
+    Também há 97 ícones **simbólicos** próprios (243 nomes), desenhados pixel a pixel na grade de 16 px
+    no estilo de painel de instrumentos. O COSMIC os pinta na cor do tema. Eles cobrem:
+    - volume e microfone em barras de LED, brilho e bateria em segmentos (com raio quando carrega);
+    - Wi-Fi, rede, VPN, modo avião e Bluetooth;
+    - notificações, energia e sessão;
+    - botões de janela `[X] [_] [□]`, setas, menus e mídia.
   - **Cursores `atomterm-cursors`:** visual de monitor vetorial, com miolo escuro, contorno de fósforo
     na cor da variante, fio preto (visível em fundo claro) e halo. São 24 desenhos (110 nomes,
     incluindo os de X11 e Qt) em 24, 32, 48 e 64 px. O cursor de espera é um átomo com elétrons
@@ -217,7 +223,7 @@ atomterm chrome                      gera o tema do Chrome e mostra como instala
 | `share/atomterm.bash` | Prompt e animação de boot, carregados pelo `~/.bashrc` |
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
 | `bin/atomterm-theme` | Gera o tema da interface do COSMIC (v2 e v1) para a variante |
-| `bin/atomterm-icons` | Desenha o tema de ícones (63 desenhos, 376 nomes) e recolore o resto |
+| `bin/atomterm-icons` | Desenha o tema de ícones (63 coloridos e 97 simbólicos) e recolore o resto |
 | `bin/atomterm-cursors` | Gera o tema de cursores (Xcursor) |
 | `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-tray`, `share/icons/` | Botão da área de status para pausar/desligar a animação |

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "wallpaper" / "nucleus.html"
 CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm"
 STATE = CONF / "state"
-POLL_SECONDS = 3
+POLL_SECONDS = 2
 
 
 def on_ac_power() -> bool:
@@ -50,6 +50,10 @@ def variant() -> str:
         return "full"
 
 
+def log(msg: str):
+    print(f"atomterm-bg: {msg}", flush=True)
+
+
 def run_js(view, code: str):
     try:
         view.evaluate_javascript(code, -1, None, None, None, None, None)
@@ -63,6 +67,7 @@ class Background:
         self.windows = []
         self.ac = on_ac_power()
         self.variant = variant()
+        log(f"início: {'tomada' if self.ac else 'bateria'}, {self.display.get_n_monitors()} monitor(es), variante {self.variant}")
         self.build()
         self.display.connect("monitor-added", lambda *_: self.rebuild())
         self.display.connect("monitor-removed", lambda *_: self.rebuild())
@@ -72,6 +77,7 @@ class Background:
         return f"{PAGE.as_uri()}?v={self.variant}&fps=12&scale=0.5"
 
     def build(self):
+        self.ac = on_ac_power()                    # nunca confia no estado guardado ao recriar as janelas
         for i in range(self.display.get_n_monitors()):
             mon = self.display.get_monitor(i)
             win = Gtk.Window()
@@ -93,6 +99,7 @@ class Background:
             s.set_enable_webgl(False)
             s.set_hardware_acceleration_policy(WebKit2.HardwareAccelerationPolicy.ALWAYS)
             view.connect("context-menu", lambda *_: True)             # sem menu de botão direito
+            view.connect("load-changed", self.on_load)                 # reaplica congelado/animado ao terminar de carregar
             win.add(view)
             if HAVE_CAIRO:                                             # cliques passam direto
                 win.connect("realize", lambda w: w.input_shape_combine_region(cairo.Region()))
@@ -100,6 +107,7 @@ class Background:
         self.apply(reload=True)
 
     def rebuild(self):
+        log(f"monitores mudaram: agora {self.display.get_n_monitors()}; recriando camadas")
         for win, _ in self.windows:
             win.destroy()
         self.windows = []
@@ -113,12 +121,16 @@ class Background:
             else:                                        # só mudou a energia: congela ou continua
                 run_js(view, "atomResume()" if self.ac else "atomPause()")
 
+    def on_load(self, view, event):
+        if event == WebKit2.LoadEvent.FINISHED:
+            run_js(view, "atomResume()" if self.ac else "atomPause()")
+
     def poll(self):
         ac, v = on_ac_power(), variant()
         if ac != self.ac or v != self.variant:
             reload = v != self.variant
             self.ac, self.variant = ac, v
-            print(f"atomterm-bg: {'tomada → animação ligada' if ac else 'bateria → animação congelada'} (variante {v})", flush=True)
+            log(f"{'tomada → animação ligada' if ac else 'bateria → animação congelada'} (variante {v})")
             self.apply(reload)
         return True
 

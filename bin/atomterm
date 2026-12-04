@@ -141,8 +141,8 @@ After=graphical-session.target
 
 [Service]
 ExecStart=/usr/bin/python3 $ROOT/bin/atomterm-bg
-Restart=on-failure
-RestartSec=3
+Restart=always
+RestartSec=1
 Nice=10
 
 [Install]

@@ -1,0 +1,3 @@
+# ATOMTERM: dá ao usuário logado na tela permissão de leitura SOMENTE do trackpad,
+# para o serviço de gestos (atomterm-gestures). Teclado e outros dispositivos continuam protegidos.
+ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_TOUCHPAD}=="1", TAG+="uaccess"

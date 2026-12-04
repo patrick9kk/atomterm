@@ -6,6 +6,7 @@
 #   atomterm status                      mostra o estado
 #   atomterm pip                         abre o painel de pulso animado
 #   atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
+#   atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 set -euo pipefail
 
 SELF="$(readlink -f "${BASH_SOURCE[0]}")"
@@ -25,7 +26,14 @@ MANAGED=(
   com.system76.CosmicBackground.Dark/v1/same-on-all
   com.system76.CosmicTerm/v1/color_schemes_dark
   com.system76.CosmicTerm/v1/syntax_theme_dark
+  com.system76.CosmicTheme.Dark.Builder/v1/accent
+  com.system76.CosmicTheme.Dark.Builder/v1/bg_color
+  com.system76.CosmicTheme.Dark.Builder/v1/corner_radii
+  com.system76.CosmicTheme.Dark.Builder/v1/window_hint
 )
+for _f in /usr/share/cosmic/com.system76.CosmicTheme.Dark/v1/*; do   # tema calculado (fase 2)
+  MANAGED+=("com.system76.CosmicTheme.Dark/v1/${_f##*/}")
+done
 UNIT_DIR="$CONF/systemd/user"
 UNIT="$UNIT_DIR/atomterm-bg.service"
 ANIM_OFF="$CONF/atomterm/anim-off"
@@ -45,11 +53,12 @@ scheme_name() {
 }
 
 backup() {
-  [[ -d $BACKUP ]] && return 0            # já existe: nunca sobrescreve o original
+  local new=0 f
+  [[ -f $BACKUP/manifest ]] || new=1
   mkdir -p "$BACKUP/files"
-  : > "$BACKUP/manifest"
-  local f
+  touch "$BACKUP/manifest"
   for f in "${MANAGED[@]}"; do
+    grep -qxE "(existe|ausente) $f" "$BACKUP/manifest" && continue   # já salvo: nunca sobrescreve o original
     if [[ -e $COSMIC/$f ]]; then
       mkdir -p "$BACKUP/files/$(dirname "$f")"
       cp -a "$COSMIC/$f" "$BACKUP/files/$f"
@@ -58,6 +67,7 @@ backup() {
       echo "ausente $f" >> "$BACKUP/manifest"
     fi
   done
+  (( new )) || return 0
   cp -a "$BASHRC" "$BACKUP/bashrc.copia-de-seguranca" 2>/dev/null || true
   date '+%F %T' > "$BACKUP/criado-em"
   info "Backup das configurações originais salvo em $BACKUP"
@@ -160,12 +170,59 @@ anim_stop() {
   systemctl --user daemon-reload
 }
 
+# ---------- gestos de trackpad (independentes do tema) ----------
+GUNIT="$UNIT_DIR/atomterm-gestures.service"
+
+gestures_setup() {
+  info "Instalando libinput-tools e wtype e a regra de acesso ao trackpad (pede sua senha):"
+  sudo apt install -y libinput-tools wtype
+  sudo install -m 644 "$ROOT/share/70-atomterm-touchpad.rules" /etc/udev/rules.d/70-atomterm-touchpad.rules
+  sudo udevadm control --reload
+  sudo udevadm trigger --subsystem-match=input --action=change
+  info "Pronto. Agora rode: atomterm gestures on"
+}
+
+gestures_on() {
+  command -v libinput >/dev/null && command -v wtype >/dev/null || die "faltam dependências; rode: atomterm gestures setup"
+  mkdir -p "$UNIT_DIR"
+  cat > "$GUNIT" <<UNITFILE
+[Unit]
+Description=ATOMTERM gestos de trackpad estilo Windows
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 $ROOT/bin/atomterm-gestures
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
+UNITFILE
+  systemctl --user daemon-reload
+  systemctl --user enable --now atomterm-gestures.service >/dev/null 2>&1
+  sleep 1
+  if systemctl --user is-active --quiet atomterm-gestures.service; then
+    info "Gestos ATIVOS. 3 dedos: ↑ visão de tarefas · ↓ fechar · ←/→ trocar de app"
+    info "            4 dedos: ←/→ área de trabalho · ↑ biblioteca de apps · ↓ pesquisa"
+  else
+    die "o serviço não subiu; veja: journalctl --user -u atomterm-gestures -n 20"
+  fi
+}
+
+gestures_off() {
+  systemctl --user disable --now atomterm-gestures.service >/dev/null 2>&1 || true
+  rm -f "$GUNIT"; systemctl --user daemon-reload
+  info "Gestos desligados."
+}
+
 apply() {
   local v=$1
   mkdir -p "$(dirname "$STATE")"
   echo "$v" > "$STATE"
   apply_wallpaper "$v"
   apply_terminal "$v"
+  python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
   bashrc_add
 }
 
@@ -183,6 +240,7 @@ cmd_switch() {
   [[ -n ${1:-} ]] || die "informe a variante: ${VARIANTS[*]}"
   is_on || die "o tema está desligado; use: atomterm on $1"
   valid "$1" || die "variante inválida: $1"
+  backup
   apply "$1"
   info "Variante trocada para: $(scheme_name "$1")"
 }
@@ -225,5 +283,12 @@ case ${1:-help} in
       resume) rm -f "$CONF/atomterm/force-battery"; info "Animação liberada (continua se estiver na tomada)." ;;
       *)   die "use: atomterm anim on|off|pause|resume" ;;
     esac ;;
-  *)      sed -n '2,8p' "$SELF" | sed 's/^# \{0,1\}//' ;;
+  gestures)
+    case ${2:-} in
+      setup) gestures_setup ;;
+      on)    gestures_on ;;
+      off)   gestures_off ;;
+      *)     die "use: atomterm gestures setup|on|off" ;;
+    esac ;;
+  *)      sed -n '2,9p' "$SELF" | sed 's/^# \{0,1\}//' ;;
 esac

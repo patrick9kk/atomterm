@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""ATOMTERM THEME — gera o tema da interface do COSMIC para uma variante.
+
+O COSMIC só recalcula o tema quando algo muda no app Configurações, então este
+script parte do tema escuro padrão do sistema (/usr/share/cosmic/...Dark/v1) e
+recolore cada cor:
+  · cinzas (fundos, painéis, botões, texto) → rampa escura azulada/esverdeada da variante
+  · o ciano de destaque padrão e seus tons    → azul Cherenkov ou verde fósforo
+  · verde/amarelo/vermelho de status          → mantidos
+Também deixa os cantos mais retos (visual de terminal) e pinta a borda da janela ativa.
+
+Uso: atomterm-theme <full|cherenkov|robco> <pasta ~/.config/cosmic>
+"""
+import colorsys
+import re
+import sys
+from pathlib import Path
+
+SRC = Path("/usr/share/cosmic/com.system76.CosmicTheme.Dark/v1")
+
+VARIANTS = {   # escuro da rampa, claro da rampa (texto), destaque
+    "full":      ((0.008, 0.040, 0.063), (0.902, 0.973, 1.000), (0.180, 0.608, 1.000)),
+    "cherenkov": ((0.008, 0.031, 0.078), (0.800, 0.930, 1.000), (0.180, 0.608, 1.000)),
+    "robco":     ((0.008, 0.040, 0.016), (0.714, 1.000, 0.784), (0.200, 1.000, 0.400)),
+}
+DEFAULT_ACCENT_HUE = colorsys.rgb_to_hsv(0.388, 0.816, 0.875)[0]   # ciano do COSMIC
+DEFAULT_ACCENT_V = 0.875
+
+RADII = """(
+    radius_0: (0.0, 0.0, 0.0, 0.0),
+    radius_xs: (2.0, 2.0, 2.0, 2.0),
+    radius_s: (2.0, 2.0, 2.0, 2.0),
+    radius_m: (4.0, 4.0, 4.0, 4.0),
+    radius_l: (4.0, 4.0, 4.0, 4.0),
+    radius_xl: (6.0, 6.0, 6.0, 6.0),
+)"""
+
+COLOR = re.compile(r"red:\s*([-\d.e]+),\s*green:\s*([-\d.e]+),\s*blue:\s*([-\d.e]+)")
+
+
+def recolor(rgb, dark, light, accent):
+    r, g, b = rgb
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    if s < 0.12:                                     # cinza → rampa da variante
+        f = max(0.0, min(1.0, (r + g + b) / 3)) ** 1.4
+        return tuple(d + (l - d) * f for d, l in zip(dark, light))
+    dh = min(abs(h - DEFAULT_ACCENT_HUE), 1 - abs(h - DEFAULT_ACCENT_HUE))
+    if dh < 0.06:                                    # tons do ciano padrão → destaque da variante
+        ah, as_, av = colorsys.rgb_to_hsv(*accent)
+        return colorsys.hsv_to_rgb(ah, min(1.0, as_ * s / 0.56), min(1.0, av * v / DEFAULT_ACCENT_V))
+    return rgb                                       # cores de status: mantém
+
+
+def transform(text, dark, light, accent):
+    def sub(m):
+        rgb = tuple(float(x) for x in m.groups())
+        nr, ng, nb = recolor(rgb, dark, light, accent)
+        return f"red: {nr:.7f}, green: {ng:.7f}, blue: {nb:.7f}"
+    return COLOR.sub(sub, text)
+
+
+def srgb(c):
+    return f"Some((\n    red: {c[0]:.7f},\n    green: {c[1]:.7f},\n    blue: {c[2]:.7f},\n))"
+
+
+def main():
+    if len(sys.argv) != 3 or sys.argv[1] not in VARIANTS:
+        sys.exit(__doc__)
+    v, cosmic = sys.argv[1], Path(sys.argv[2])
+    dark, light, accent = VARIANTS[v]
+    out = cosmic / "com.system76.CosmicTheme.Dark" / "v1"
+    out.mkdir(parents=True, exist_ok=True)
+    for f in SRC.iterdir():
+        text = f.read_text()
+        if f.name == "corner_radii":
+            text = RADII
+        elif f.name == "window_hint":
+            text = srgb(accent)                       # borda da janela ativa na cor de destaque
+        elif f.name == "name":
+            text = f'"atomterm-{v}"'
+        elif f.name == "is_frosted":
+            text = "false"
+        else:
+            text = transform(text, dark, light, accent)
+        (out / f.name).write_text(text)
+
+    # Builder: mantém o app Configurações coerente (se você mexer lá, ele parte destas cores)
+    b = cosmic / "com.system76.CosmicTheme.Dark.Builder" / "v1"
+    b.mkdir(parents=True, exist_ok=True)
+    bg = recolor((0.10588235,) * 3, dark, light, accent)
+    (b / "accent").write_text(srgb(accent))
+    (b / "bg_color").write_text(f"Some((\n    red: {bg[0]:.7f},\n    green: {bg[1]:.7f},\n    blue: {bg[2]:.7f},\n    alpha: 1.0,\n))")
+    (b / "corner_radii").write_text(RADII)
+    (b / "window_hint").write_text(srgb(accent))
+    print(f"tema atomterm-{v} gerado em {out}")
+
+
+if __name__ == "__main__":
+    main()

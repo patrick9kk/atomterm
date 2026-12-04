@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""ATOMTERM GESTURES — gestos de trackpad no estilo Windows 11 para o COSMIC.
+
+Lê os gestos do trackpad com `libinput debug-events` e dispara a ação equivalente:
+
+  3 dedos ↑   Visão de tarefas (visão geral das áreas de trabalho)
+  3 dedos ↓   Fecha a visão geral / volta para a área de trabalho
+  3 dedos ←   App anterior  (Alt+Shift+Tab)
+  3 dedos →   Próximo app   (Alt+Tab)
+  4 dedos ←   Área de trabalho anterior
+  4 dedos →   Próxima área de trabalho
+  4 dedos ↑   Biblioteca de apps
+  4 dedos ↓   Pesquisa (launcher)
+
+Os gestos podem ser trocados em ~/.config/atomterm/gestures.conf, uma linha por gesto:
+  3 up = cosmic-workspaces
+  4 down = wtype -M logo -k slash -m logo
+
+Requer: libinput-tools e wtype (apt), e permissão de leitura do trackpad
+(regra udev instalada por `atomterm gestures setup`).
+"""
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CONF = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "atomterm" / "gestures.conf"
+THRESHOLD = 60.0          # distância mínima (unidades do libinput) para contar como gesto
+COOLDOWN = 0.35           # segundos entre dois gestos
+
+WT = "wtype"
+DEFAULTS = {
+    (3, "up"):    "cosmic-workspaces",
+    (3, "down"):  f"{WT} -k Escape",
+    (3, "left"):  f"{WT} -M alt -M shift -k Tab -m shift -m alt",
+    (3, "right"): f"{WT} -M alt -k Tab -m alt",
+    (4, "left"):  f"{WT} -M logo -M ctrl -k Left -m ctrl -m logo",
+    (4, "right"): f"{WT} -M logo -M ctrl -k Right -m ctrl -m logo",
+    (4, "up"):    "cosmic-app-library",
+    (4, "down"):  "cosmic-launcher",
+}
+
+
+def log(msg):
+    print(f"atomterm-gestures: {msg}", flush=True)
+
+
+def load_actions():
+    actions = dict(DEFAULTS)
+    if CONF.exists():
+        for line in CONF.read_text().splitlines():
+            m = re.match(r"\s*([34])\s+(up|down|left|right)\s*=\s*(.*\S)\s*$", line)
+            if m:
+                actions[(int(m.group(1)), m.group(2))] = m.group(3)
+    return actions
+
+
+def find_touchpad():
+    for ev in sorted(Path("/sys/class/input").glob("event*")):
+        name = (ev / "device" / "name")
+        if name.exists() and "touchpad" in name.read_text().lower():
+            return f"/dev/input/{ev.name}"
+    return None
+
+
+def main():
+    dev = find_touchpad()
+    if not dev:
+        sys.exit("atomterm-gestures: nenhum trackpad encontrado.")
+    if not os.access(dev, os.R_OK):
+        sys.exit(f"atomterm-gestures: sem permissão para ler {dev}. Rode: atomterm gestures setup")
+    actions = load_actions()
+    log(f"lendo {dev}; {len(actions)} gestos configurados")
+
+    proc = subprocess.Popen(["libinput", "debug-events", "--device", dev],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    fingers, dx, dy, last = 0, 0.0, 0.0, 0.0
+    upd = re.compile(r"GESTURE_SWIPE_UPDATE\s+\S+\s+(\d)\s+(-?[\d.]+)/\s*(-?[\d.]+)")
+    for line in proc.stdout:
+        if "GESTURE_SWIPE_BEGIN" in line:
+            fingers, dx, dy = int(line.split()[-1]), 0.0, 0.0
+        elif "GESTURE_SWIPE_UPDATE" in line:
+            m = upd.search(line)
+            if m:
+                dx += float(m.group(2)); dy += float(m.group(3))
+        elif "GESTURE_SWIPE_END" in line:
+            if "cancelled" in line or max(abs(dx), abs(dy)) < THRESHOLD or time.time() - last < COOLDOWN:
+                continue
+            direction = ("right" if dx > 0 else "left") if abs(dx) > abs(dy) else ("down" if dy > 0 else "up")
+            cmd = actions.get((fingers, direction))
+            if cmd:
+                last = time.time()
+                log(f"{fingers} dedos {direction} → {cmd}")
+                subprocess.Popen(shlex.split(cmd), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    sys.exit("atomterm-gestures: libinput terminou.")
+
+
+if __name__ == "__main__":
+    main()

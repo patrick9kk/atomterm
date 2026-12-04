@@ -34,10 +34,26 @@ e o brilho azul da **radiação Cherenkov**.
   resolução total, e o consumo de CPU cai a zero. Na tomada ela continua de onde parou.
   Gasta cerca de 0,2 núcleo de CPU por monitor na tomada (12 quadros/s).
 
+- **Tema da interface do COSMIC (fase 2):** painel, dock, janelas, botões e apps COSMIC nas cores
+  da variante, com cantos retos de terminal e borda azul (ou verde) na janela ativa. Gerado por
+  `bin/atomterm-theme` a partir do tema escuro padrão do sistema, recolorindo cada cor.
+- **Gestos de trackpad estilo Windows 11** (módulo independente do tema):
+
+  | Gesto | Ação |
+  |---|---|
+  | 3 dedos ↑ | Visão de tarefas (áreas de trabalho) |
+  | 3 dedos ↓ | Fecha a visão geral |
+  | 3 dedos ← / → | App anterior / próximo (Alt+Tab) |
+  | 4 dedos ← / → | Área de trabalho anterior / próxima |
+  | 4 dedos ↑ | Biblioteca de apps |
+  | 4 dedos ↓ | Pesquisa |
+
+  Personalize em `~/.config/atomterm/gestures.conf` (ex.: `3 up = cosmic-workspaces`).
+
 ### Em desenvolvimento
 
-- Próximas fases: tema da interface COSMIC/GTK, ícones e cursor, widget de desktop, sons,
-  tela de boot (Plymouth) e tela de login.
+- Próximas fases: apps GTK, ícones e cursor, widget de desktop, sons, tela de boot (Plymouth)
+  e tela de login.
 
 ## Instalação
 
@@ -56,6 +72,14 @@ atomterm on
 
 Abra um terminal novo para ver o resultado.
 
+Gestos (opcional; pede senha uma vez para instalar `libinput-tools`, `wtype` e uma regra udev
+que libera a leitura **apenas do trackpad** para o seu usuário):
+
+```bash
+atomterm gestures setup
+atomterm gestures on
+```
+
 ## Comandos
 
 ```text
@@ -65,6 +89,7 @@ atomterm off                         desliga e restaura tudo
 atomterm status                      mostra o estado
 atomterm pip                         abre o painel de pulso animado
 atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bateria)
+atomterm gestures setup|on|off       gestos de trackpad estilo Windows 11
 ```
 
 ## Como funciona
@@ -75,6 +100,8 @@ atomterm anim on|off|pause|resume    wallpaper animado (congela sozinho na bater
 | `bin/atomterm-pip` | Painel de pulso animado (Python, só biblioteca padrão) |
 | `share/atomterm.bash` | Prompt e animação de boot, carregados pelo `~/.bashrc` |
 | `share/term-schemes.ron` | Paletas do COSMIC Terminal |
+| `bin/atomterm-theme` | Gera o tema da interface do COSMIC para a variante |
+| `bin/atomterm-gestures`, `share/70-atomterm-touchpad.rules` | Gestos de trackpad e permissão só do trackpad |
 | `bin/atomterm-bg` | Mostra o wallpaper animado atrás das janelas e congela na bateria |
 | `wallpaper/nucleus.html` | Wallpaper animado (núcleo em ASCII + malha de engenharia) |
 | `build-wallpapers.sh`, `wallpaper/export-nucleus.sh` | Exportam quadros estáticos do núcleo |
@@ -85,8 +112,10 @@ O tema altera apenas estes arquivos de `~/.config/cosmic/`, todos salvos antes e
 
 - `com.system76.CosmicBackground{,.Dark}/v1/{all,same-on-all}`
 - `com.system76.CosmicTerm/v1/{color_schemes_dark,syntax_theme_dark}`
+- `com.system76.CosmicTheme.Dark/v1/*` e `com.system76.CosmicTheme.Dark.Builder/v1/{accent,bg_color,corner_radii,window_hint}`
 
 O wallpaper animado instala `~/.config/systemd/user/atomterm-bg.service`, que o `off` remove.
+Os gestos usam `atomterm-gestures.service` (removido por `atomterm gestures off`).
 No `~/.bashrc`, entra só um bloco marcado entre `# >>> atomterm >>>` e `# <<< atomterm <<<`,
 que o `off` remove.
 

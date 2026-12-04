@@ -12,7 +12,7 @@ e o brilho azul da **radiação Cherenkov**.
 
 | Variante | Comando | Visual |
 |---|---|---|
-| **Completa** (padrão) | `atomterm on full` | texto verde, interface azul Cherenkov, destaques brancos, avisos em âmbar |
+| **Completa** (padrão) | `atomterm on full` | texto quase branco, interface azul Cherenkov, avisos em âmbar |
 | **Cherenkov** | `atomterm switch cherenkov` | só azul, com o brilho do reator |
 | **RobCo** | `atomterm switch robco` | só verde fósforo |
 
@@ -40,7 +40,7 @@ e o brilho azul da **radiação Cherenkov**.
 
 - **Interfaces em estilo terminal:** Configurações, Arquivos, painel e diálogos do COSMIC usam fonte
   monoespaçada (Fira Mono, ou a melhor instalada) e densidade compacta. Na variante Completa o texto é
-  verde-fósforo, com destaques em azul Cherenkov. `atomterm font sans` volta à fonte normal do sistema.
+  quase branco, com destaques em azul Cherenkov. `atomterm font sans` volta à fonte normal do sistema.
   Avisos em âmbar de verdade (#FFB000), linha de foco fina (2 px), janelas mais juntas (4 px), sombra de
   diálogo no tom do fundo, dock menor e colado à borda (um "trilho" de console), data no relógio do
   painel, porcentagem da bateria e número das áreas de trabalho. O Editor e o Terminal usam Fira Mono; o

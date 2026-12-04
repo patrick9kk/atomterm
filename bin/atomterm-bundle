@@ -66,7 +66,10 @@ def install(cosmic, walls):
         put(pkg / "package_id", f'"com.system76.CosmicThemeBundle.{slug}"')
         put(pkg / "version", '"1.0.0"')
         bg = cosmic / f"{PREFIX}{v}.Background" / "v1"
-        text = background(Path(walls) / f"atomterm-{v}.png")
+        wall = Path(walls) / f"atomterm-{v}.png"
+        if not wall.exists():                         # sem Chrome: o fundo liso provisório
+            wall = wall.with_name(f"atomterm-{v}.fallback.png")
+        text = background(wall)
         put(bg / "base", text)
         put(bg / "all", text)
         put(bg / "same-on-all", "true")

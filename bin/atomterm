@@ -113,10 +113,22 @@ write_cfg() {   # atômico: o COSMIC observa a pasta e não pode ler um arquivo 
   printf '%s' "$2" > "$d/.atomterm.tmp" && mv -f "$d/.atomterm.tmp" "$COSMIC/$1"
 }
 
+# imprime o PNG estático da variante, gerando se faltar; sem Chrome usa um fundo liso provisório
+# (atomterm-<v>.fallback.png), sem ocupar o nome definitivo: a próxima vez tenta gerar de novo
+wall_path() {
+  local v=$1 img="$DATA/wallpapers/atomterm-$1.png" fb="$DATA/wallpapers/atomterm-$1.fallback.png"
+  mkdir -p "$DATA/wallpapers"
+  if [[ ! -f $img ]]; then
+    info "Gerando wallpaper ($v)..." >&2
+    "$ROOT/wallpaper/export-nucleus.sh" "$v" "$img" 2560 1600 >/dev/null 2>&1 || rm -f "$img"
+  fi
+  if [[ -f $img ]]; then rm -f "$fb"; echo "$img"; return 0; fi
+  [[ -f $fb ]] || python3 "$ROOT/bin/atomterm-plainwall" "$fb"
+  echo "$fb"
+}
+
 apply_wallpaper() {
-  local img="$DATA/wallpapers/atomterm-$1.png"
-  [[ -f $img ]] || { info "Gerando wallpaper..."; "$ROOT/wallpaper/export-nucleus.sh" "$1" "$img" 2560 1600 >/dev/null ||
-                     python3 "$ROOT/bin/atomterm-plainwall" "$img"; }   # sem Chrome: fundo liso
+  local img; img="$(wall_path "$1")"
   local cfg
   cfg="$(cat <<EOF
 (
@@ -287,7 +299,7 @@ THEMES="$DATA/themes"
 apply_icons_cursors() {
   local v=$1
   if [[ $v == sobria ]]; then   # discreta: ícones de traço limpo; cursor normal do sistema (o backup fica para o off)
-    mkdir -p "$THEMES"
+    mkdir -p "$THEMES" "$ICONS_HOME"
     python3 "$ROOT/bin/atomterm-icons" "$v" "$THEMES/icons-$v" >/dev/null
     ln -sfn "$THEMES/icons-$v" "$ICONS_HOME/atomterm-icons"
     rm -f "$ICONS_HOME/atomterm-cursors"
@@ -802,6 +814,7 @@ apply() {
   apply_firefox "$v"
   apply_panel_button                             # antes do tema, que põe o botão no painel
   python3 "$ROOT/bin/atomterm-theme" "$v" "$COSMIC" >/dev/null
+  local w; for w in "${VARIANTS[@]}"; do wall_path "$w" >/dev/null; done   # os pacotes apontam para o wallpaper de cada variante
   python3 "$ROOT/bin/atomterm-bundle" install "$COSMIC" "$DATA/wallpapers" >/dev/null || info "Pacotes de tema para as Configurações: falha (ignorado)"
   bashrc_add
 }
@@ -825,7 +838,7 @@ cmd_switch() {
   backup
   apply "$1"
   info "Variante trocada para: $(scheme_name "$1")"
-  [[ -f $BOOT_MARK && $(cat "$BOOT_MARK") != "$1" ]] && info "A tela de boot continua na variante antiga; para atualizar: atomterm boot setup" || true
+  [[ -f $BOOT_MARK && $(cat "$BOOT_MARK") != "$(boot_variant "$1")" ]] && info "A tela de boot continua na variante antiga; para atualizar: atomterm boot setup" || true
 }
 
 cmd_off() {
